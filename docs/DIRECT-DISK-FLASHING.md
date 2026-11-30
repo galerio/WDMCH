@@ -11,7 +11,7 @@ Both tools read the exact same `wdmch-install.conf` (including SSD Over-Provisio
 ### Prerequisites
 - Linux PC (`x86_64` or `arm64`) with `sfdisk`, `mkfs.ext4`, `tar`, `xz`, `openssl` (optional `btrfs-progs`, `blkdiscard`)
 - Go (`golang-go`) to compile the host-native pure-Go `verona-tool` automatically (or an already compiled `build/verona-tool-host`)
-- The assembled USB kit (`dist/usb-tree/`) + your locally extracted `vendor-blobs/` (see [VENDOR-BLOBS.md](VENDOR-BLOBS.md))
+- The assembled USB kit (`dist/usb-tree/`) — **zero proprietary WD blobs required** by default (see [BLOB-FREE-BOOT.md](BLOB-FREE-BOOT.md); `--vendor-blobs` is optional fallback only)
 
 ### Steps
 
@@ -25,7 +25,6 @@ Both tools read the exact same `wdmch-install.conf` (including SSD Over-Provisio
        --device /dev/sdX \
        --config config/wdmch-install.conf \
        --tree dist/usb-tree \
-       --vendor-blobs vendor-blobs \
        --ssh-keys ~/.ssh/id_ed25519.pub \
        --dry-run
    ```
@@ -35,7 +34,6 @@ Both tools read the exact same `wdmch-install.conf` (including SSD Over-Provisio
        --device /dev/sdX \
        --config config/wdmch-install.conf \
        --tree dist/usb-tree \
-       --vendor-blobs vendor-blobs \
        --ssh-keys ~/.ssh/id_ed25519.pub
    ```
 4. Safely disconnect the SSD, slide it into your WD My Cloud Home, connect Ethernet & power — it boots directly into Linux 6.18 LTS from SATA!
@@ -50,7 +48,6 @@ sudo bash builder/flash-disk-direct.sh \
     --image-size 64G \
     --config config/wdmch-install.conf \
     --tree dist/usb-tree \
-    --vendor-blobs vendor-blobs \
     --ssh-keys ~/.ssh/id_ed25519.pub
 ```
 
@@ -90,7 +87,6 @@ Our PowerShell wrapper automates everything safely:
        -DiskNumber 2 `
        -ConfigPath .\config\wdmch-install.conf `
        -TreePath .\dist\usb-tree `
-       -VendorBlobsPath .\vendor-blobs `
        -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub" `
        -DryRun
    ```
@@ -100,7 +96,6 @@ Our PowerShell wrapper automates everything safely:
        -DiskNumber 2 `
        -ConfigPath .\config\wdmch-install.conf `
        -TreePath .\dist\usb-tree `
-       -VendorBlobsPath .\vendor-blobs `
        -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
    ```
 4. Unplug the USB-to-SATA adapter, install the SSD inside your WD My Cloud Home, and power on!

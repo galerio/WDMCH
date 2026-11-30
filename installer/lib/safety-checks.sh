@@ -96,30 +96,24 @@ wdmch_guard_target_device() {
 }
 
 # Verify all required installation files exist on the USB payload directory.
+# Supports two boot-metadata modes:
+#   - clean-room (DEFAULT, 100% blob-free): payload/clean-boot/fwtable-clean.bin
+#     + payload/clean-boot/config-part.img.xz (zero proprietary WD binaries!)
+#   - vendor-blobs (optional fallback): payload/vendor-blobs/{fwtable1.bin,7,9..18.img}
 wdmch_guard_payload() {
     usb_root="$1"
     distro="$2"
+    boot_mode="${3:-clean-room}"
 
     missing=0
     for f in \
         "${usb_root}/sata.uImage" \
         "${usb_root}/rescue.sata.dtb" \
+        "${usb_root}/rescue.root.sata.cpio.gz_pad.img" \
         "${usb_root}/payload/sataboot-rootfs.bin" \
         "${usb_root}/payload/modules.tar.xz" \
         "${usb_root}/payload/verona-tool" \
-        "${usb_root}/payload/rootfs/${distro}-arm64.tar.xz" \
-        "${usb_root}/payload/vendor-blobs/fwtable1.bin" \
-        "${usb_root}/payload/vendor-blobs/7.img" \
-        "${usb_root}/payload/vendor-blobs/9.img" \
-        "${usb_root}/payload/vendor-blobs/10.img" \
-        "${usb_root}/payload/vendor-blobs/11.img" \
-        "${usb_root}/payload/vendor-blobs/12.img" \
-        "${usb_root}/payload/vendor-blobs/13.img" \
-        "${usb_root}/payload/vendor-blobs/14.img" \
-        "${usb_root}/payload/vendor-blobs/15.img" \
-        "${usb_root}/payload/vendor-blobs/16.img" \
-        "${usb_root}/payload/vendor-blobs/17.img" \
-        "${usb_root}/payload/vendor-blobs/18.img"
+        "${usb_root}/payload/rootfs/${distro}-arm64.tar.xz"
     do
         if [ ! -s "$f" ]; then
             printf 'ERROR: Missing or empty payload file: %s\n' "$f" >&2
@@ -127,8 +121,40 @@ wdmch_guard_payload() {
         fi
     done
 
+    if [ "$boot_mode" = "vendor-blobs" ]; then
+        for f in \
+            "${usb_root}/payload/vendor-blobs/fwtable1.bin" \
+            "${usb_root}/payload/vendor-blobs/7.img" \
+            "${usb_root}/payload/vendor-blobs/9.img" \
+            "${usb_root}/payload/vendor-blobs/10.img" \
+            "${usb_root}/payload/vendor-blobs/11.img" \
+            "${usb_root}/payload/vendor-blobs/12.img" \
+            "${usb_root}/payload/vendor-blobs/13.img" \
+            "${usb_root}/payload/vendor-blobs/14.img" \
+            "${usb_root}/payload/vendor-blobs/15.img" \
+            "${usb_root}/payload/vendor-blobs/16.img" \
+            "${usb_root}/payload/vendor-blobs/17.img" \
+            "${usb_root}/payload/vendor-blobs/18.img"
+        do
+            if [ ! -s "$f" ]; then
+                printf 'ERROR: Missing or empty vendor blob: %s\n' "$f" >&2
+                missing=$((missing + 1))
+            fi
+        done
+    else
+        for f in \
+            "${usb_root}/payload/clean-boot/fwtable-clean.bin" \
+            "${usb_root}/payload/clean-boot/config-part.img.xz"
+        do
+            if [ ! -s "$f" ]; then
+                printf 'ERROR: Missing or empty clean-room boot metadata: %s\n' "$f" >&2
+                missing=$((missing + 1))
+            fi
+        done
+    fi
+
     if [ "$missing" -gt 0 ]; then
-        printf 'ERROR: %d required payload file(s) missing. See docs/VENDOR-BLOBS.md.\n' "$missing" >&2
+        printf 'ERROR: %d required payload file(s) missing.\n' "$missing" >&2
         return 1
     fi
 

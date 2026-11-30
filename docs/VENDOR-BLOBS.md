@@ -1,29 +1,16 @@
-# Supplying Proprietary WD Vendor Firmware Blobs
+# Optional Legacy Vendor Firmware Blobs (Fallback Only)
 
-## Why Are These Files Not in This Repository?
+> [!TIP]
+> **You do NOT need any proprietary WD files to use this project!**
+> By default, both `install-wdmch.sh` and `flash-disk-direct.sh` run in **100% blob-free clean-room mode** (see [BLOB-FREE-BOOT.md](BLOB-FREE-BOOT.md)), synthesizing `p1` (`FW_TABLE`), `p18` (`CONFIG` FAT32 + `bootConfig`), and safe open-source GOLD slots with zero proprietary binaries.
 
-The WD My Cloud Home U-Boot bootloader expects a specific GPT firmware table (`p1`, `FW_TABLE`) and auxiliary partitions (`p7`, `p9..p18`) on the internal SATA drive before it will hand off to our open-source Linux 6.18 kernel (`p2`/`p8`), initrd (`p3`/`p4`), and DTB (`p5`/`p6`).
+This document is kept only for users who explicitly opt into the legacy `--use-vendor-blobs` / `--vendor-blobs DIR` fallback (for example, to include `bluecore.audio` on an unusual U-Boot revision or to keep a personal backup of an original disk).
 
-Those auxiliary partitions contain proprietary binary blobs originally authored by Western Digital and Realtek. To respect copyright and keep this repository 100% clean open source, **no proprietary WD binary blobs are stored in Git or published in GitHub Releases**.
+## Why Proprietary Blobs Are Never Included in Git
 
-## Required Local Files (`vendor-blobs/`)
+Western Digital and Realtek hold copyright over `bluecore.audio` (`7.img`/`11.img`/`17.img`) and the stock Android GOLD recovery images (`9.img`/`16.img`). No proprietary binary blobs are stored in this repository or published in GitHub Releases.
 
-When installing onto a **blank/new SSD**, you must place these 12 files into `vendor-blobs/` (or into `payload/vendor-blobs/` on your FAT32 USB stick):
-
-- `fwtable1.bin` (`p1` base table — slots `5, 6, 7, 8, 9, 12` are immediately updated and re-checksummed by `verona-tool`)
-- `7.img` (`AFW_A`)
-- `9.img` (`ROOTFS_GOLD`)
-- `10.img` (`FDT_GOLD`)
-- `11.img` (`AFW_B`)
-- `12.img` (`BOOTCODE32`)
-- `13.img` (`BOOTCODE64`)
-- `14.img` (`BL31`)
-- `15.img` (`BL32`)
-- `16.img` (`KERNEL_GOLD`)
-- `17.img` (`AFW_GOLD`)
-- `18.img` (`CONFIG`)
-
-## How to Obtain Them Legally
+## How to Back Up or Extract Your Own Blobs (Optional)
 
 ### Option 1 — Dump Read-Only From Your Own Existing WDMCH Disk
 
@@ -33,14 +20,10 @@ Boot your existing WD My Cloud Home into the USB rescue shell (nothing on your i
 backup-vendor-firmware.sh --out-dir /mnt/vendor-blobs
 ```
 
-This creates read-only copies of `p1`, `p7`, and `p9..p18` plus `SHA256SUMS` on your USB stick.
-
 ### Option 2 — Extract From a Local Backup Archive You Already Own
 
-If you already have a local Monarch backup archive (e.g. `MyCloudHome_Debian12_v6.0.7z` containing `linux/7.img..18.img` and `linux/fwtable1.bin`), run:
-
 ```bash
-bash builder/extract-vendor-blobs.sh /path/to/MyCloudHome_Debian12_v6.0.7z
+bash builder/extract-vendor-blobs.sh /path/to/your-local-archive.7z
 ```
 
-The script extracts the 12 files into the gitignored `vendor-blobs/` directory and verifies their SHA-256 digests against the reference hashes in `config/sources.lock.env`.
+Then pass `--use-vendor-blobs` to `install-wdmch.sh` or `--vendor-blobs vendor-blobs` to `flash-disk-direct.sh`.

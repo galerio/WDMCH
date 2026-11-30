@@ -21,7 +21,7 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
-            shellcheck fdisk curl git cpio gzip xz-utils python3 \
+            shellcheck fdisk dosfstools mtools curl git cpio gzip xz-utils python3 \
             debootstrap qemu-user-static binfmt-support golang-go zip
 
       - name: Run lint and tests before building
@@ -31,6 +31,9 @@ jobs:
 
       - name: Fetch pinned upstream kernel 6.18.59 + build static ARM64 verona-tool
         run: make fetch
+
+      - name: Generate 100% blob-free clean-room boot metadata (FW_TABLE + p18 CONFIG)
+        run: make clean-boot
 
       - name: Build sataboot initrd and USB rescue installer initrd
         run: |

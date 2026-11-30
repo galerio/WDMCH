@@ -32,7 +32,7 @@ param(
     [string]$WslDistro = "",
     [string]$ConfigPath = ".\config\wdmch-install.conf",
     [string]$TreePath = ".\dist\usb-tree",
-    [string]$VendorBlobsPath = ".\vendor-blobs",
+    [string]$VendorBlobsPath = "",
     [string]$SshPubKey = "",
     [switch]$DryRun,
     [switch]$Yes
@@ -77,7 +77,7 @@ if ($disk.IsBoot -or $disk.IsSystem) {
 $RepoRootWin = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ConfigWin   = (Resolve-Path $ConfigPath).Path
 $TreeWin     = (Resolve-Path $TreePath).Path
-$BlobsWin    = (Resolve-Path $VendorBlobsPath).Path
+$BlobsWin    = if ($VendorBlobsPath -ne "") { (Resolve-Path $VendorBlobsPath).Path } else { "" }
 $KeysWin     = if ($SshPubKey -ne "") { (Resolve-Path $SshPubKey).Path } else { "" }
 
 function Convert-ToWslPath([string]$WinPath) {
@@ -130,7 +130,11 @@ try {
     $repoWsl   = Convert-ToWslPath $RepoRootWin
     $configWsl = Convert-ToWslPath $ConfigWin
     $treeWsl   = Convert-ToWslPath $TreeWin
-    $blobsWsl  = Convert-ToWslPath $BlobsWin
+    $blobsArg  = ""
+    if ($BlobsWin -ne "") {
+        $blobsWsl = Convert-ToWslPath $BlobsWin
+        $blobsArg = "--vendor-blobs '$blobsWsl'"
+    }
     $keysArg   = ""
     if ($KeysWin -ne "") {
         $keysWsl = Convert-ToWslPath $KeysWin
@@ -138,7 +142,7 @@ try {
     }
     $modeFlags = if ($DryRun) { "--dry-run" } else { "--yes" }
 
-    $cmd = "sudo bash '$repoWsl/builder/flash-disk-direct.sh' --device '$wslDev' --config '$configWsl' --tree '$treeWsl' --vendor-blobs '$blobsWsl' $keysArg $modeFlags"
+    $cmd = "sudo bash '$repoWsl/builder/flash-disk-direct.sh' --device '$wslDev' --config '$configWsl' --tree '$treeWsl' $blobsArg $keysArg $modeFlags"
     & wsl.exe @wslPrefix -- bash -c $cmd
     if ($LASTEXITCODE -ne 0) {
         throw "flash-disk-direct.sh exited with status $LASTEXITCODE"

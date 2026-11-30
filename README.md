@@ -15,6 +15,7 @@ Most legacy WDMCH Linux guides rely on EOL kernels (`4.1.x` / `4.9.x`, which was
 
 This project combines the modern **`symops/monarch-6.18` (Linux 6.18.59 LTS)** kernel and **`symops/verona-tool`** with a clean, declarative installer:
 
+- **100% Blob-Free Open-Source Installation (Zero Proprietary WD Files Required!)**: clean-room generated VERONA `FW_TABLE` (`p1`) + clean-room FAT32 `CONFIG` (`p18`) + open-source 6.18 GOLD rescue slots (disarming WD's Android factory-reset wipe!). See [docs/BLOB-FREE-BOOT.md](docs/BLOB-FREE-BOOT.md).
 - **Full ~960 MiB usable RAM** (vs ~726 MiB on stock 4.9 kernels — **+32% usable RAM**).
 - **Direct internal SATA boot**: installs to a blank SSD via a temporary FAT32 USB stick, updates `FW_TABLE` with verified checksums via `verona-tool`, then boots autonomously from SATA with the USB stick removed.
 - **No degraded `mdadm` RAID1 overhead**: mounts root cleanly by filesystem label (`LABEL=WDMCH_ROOT`), immune to `/dev/sda` vs `/dev/sdb` renumbering.
@@ -35,6 +36,8 @@ This project combines the modern **`symops/monarch-6.18` (Linux 6.18.59 LTS)** k
 │   └── wdmch-install.conf.example   # Declarative install configuration template
 ├── builder/                         # Host-side tools (Linux/CI + Windows PowerShell)
 │   ├── fetch-upstream.sh            # Downloads pinned 6.18.59 kernel/modules + builds static verona-tool
+│   ├── gen-clean-fwtable.py         # Clean-room VERONA FW_TABLE (p1) generator (zero proprietary blobs!)
+│   ├── build-clean-boot-parts.sh    # Generates clean-room FW_TABLE + p18 CONFIG FAT32 (bootConfig)
 │   ├── build-sataboot-initrd.sh     # Builds clean SATA boot initrd (LABEL=WDMCH_ROOT + rescue fallback)
 │   ├── build-rescue-initrd.sh       # Builds USB rescue installer initrd
 │   ├── build-rootfs-debian13.sh     # Builds minimal Debian 13 (Trixie) ARM64 rootfs
@@ -87,27 +90,24 @@ See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full detail
 
 ### Workflow B — FAT32 USB Stick Installer *(No SATA Adapter Needed)*
 
-1. **Supply vendor firmware blobs (required once for blank disks)**:
-   Proprietary Western Digital boot blobs (`p7`, `p9..p18`, base `FW_TABLE`) are **not distributed in this repository**. See [docs/VENDOR-BLOBS.md](docs/VENDOR-BLOBS.md) to extract them legally from your own WDMCH backup or local archive into `vendor-blobs/`.
-
-2. **Build or download the USB kit**:
-   - **Option A (GitHub Releases)**: Download the latest open-source USB kit archive from Releases.
+1. **Build or download the self-contained open-source USB kit** *(no proprietary WD blobs required!)*:
+   - **Option A (GitHub Releases)**: Download the latest `wdmch-usb-kit-*.zip` from Releases.
    - **Option B (Build locally on Linux)**:
      ```bash
      make build-usb
      ```
 
-3. **Configure your installation**:
+2. **Configure your installation**:
    Copy `config/wdmch-install.conf.example` to `wdmch-install.conf` on the FAT32 USB stick root, add your SSH public key to `authorized_keys`, and customize:
    - `DISTRO` (`debian13` or `alpine324`)
    - `ROOT_SIZE_GB`, `SWAP_SIZE_GB`, `DATA_SIZE_GB`, `OVERPROVISION_PCT` (e.g. `15` or `20`), `SSD_BLKDISCARD`
    - `CONTAINER_RUNTIME` (`docker`, `podman`, or `none`), `FILESHARING` (`none`, `ksmbd`, or `samba`), `INSTALL_KOPIA`, etc.
 
-4. **Prepare the FAT32 USB stick**:
+3. **Prepare the FAT32 USB stick**:
    - Linux: `sudo bash builder/prepare-usb.sh --device /dev/sdX --tree dist/usb-tree`
    - Windows: `.\builder\prepare-usb.ps1 -DriveLetter E -TreePath .\dist\usb-tree`
 
-5. **Install onto the WDMCH**:
+4. **Install onto the WDMCH**:
    - Insert the blank/used SATA SSD into the WDMCH and plug the FAT32 USB stick into the USB port.
    - Hold the recessed **Reset** button while powering on (or just power on with a blank SSD).
    - Connect to the rescue shell over the network and run:
@@ -122,11 +122,12 @@ See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full detail
 
 ## Documentation
 
+- [docs/BLOB-FREE-BOOT.md](docs/BLOB-FREE-BOOT.md) — How 100% blob-free clean-room SATA booting works (with U-Boot source proof)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — RTD1295 boot chain, GPT `p1..p18`, `FW_TABLE`, and `verona-tool`
 - [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) — Direct PC-to-SSD flashing on Linux & Windows (no USB stick needed)
 - [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md) — Complete reference for `wdmch-install.conf`
 - [docs/SSD-OVERPROVISIONING.md](docs/SSD-OVERPROVISIONING.md) — 1 MiB alignment, `blkdiscard` on used SSDs, and OP sizing
-- [docs/VENDOR-BLOBS.md](docs/VENDOR-BLOBS.md) — Obtaining and verifying proprietary WD firmware blobs
+- [docs/VENDOR-BLOBS.md](docs/VENDOR-BLOBS.md) — Optional legacy vendor-blob fallback
 - [docs/RECOVERY.md](docs/RECOVERY.md) — USB rescue boot, SATA initrd rescue fallback, and U-Boot 4.2.2 upgrade
 
 ---

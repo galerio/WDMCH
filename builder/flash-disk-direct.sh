@@ -21,7 +21,7 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 CONFIG_PATH="${REPO_ROOT}/config/wdmch-install.conf"
 TREE_DIR="${REPO_ROOT}/dist/usb-tree"
-VENDOR_DIR="${REPO_ROOT}/vendor-blobs"
+VENDOR_DIR=""
 SSH_KEYS_OVERRIDE=""
 TARGET_DEV=""
 IMAGE_PATH=""
@@ -36,6 +36,10 @@ Usage: sudo $(basename "$0") [options]
 Directly partitions, formats, deploys Linux 6.18 + rootfs, and flashes SATA
 boot slots onto a SATA SSD attached to this PC (no USB rescue boot needed!).
 
+Default mode is 100% BLOB-FREE (clean-room FW_TABLE + FAT32 CONFIG p18; zero
+proprietary WD binaries required). Pass --vendor-blobs DIR only if you want to
+use legacy user-supplied WD firmware blobs instead.
+
 Target (choose ONE):
   --device /dev/sdX        Physical disk attached to this PC (USB-SATA or SATA)
   --image FILE             Create & provision a raw disk image file instead
@@ -44,7 +48,7 @@ Target (choose ONE):
 Inputs:
   --config FILE            Path to wdmch-install.conf (default: config/wdmch-install.conf)
   --tree DIR               Assembled USB kit directory (default: dist/usb-tree)
-  --vendor-blobs DIR       Directory containing fwtable1.bin & 7,9..18.img (default: vendor-blobs)
+  --vendor-blobs DIR       OPTIONAL fallback: legacy WD blobs dir (fwtable1.bin, 7,9..18.img)
   --ssh-keys FILE          Override SSH authorized_keys file path
 
 Safety:
@@ -182,10 +186,11 @@ set_root_password_offline() {
 printf '[1/8] Loading configuration: %s\n' "$CONFIG_PATH"
 wdmch_config_load "$CONFIG_PATH"
 
-# Locate vendor blobs (either --vendor-blobs or inside --tree/payload/vendor-blobs)
-BLOBS_DIR="$VENDOR_DIR"
-if [ ! -f "${BLOBS_DIR}/fwtable1.bin" ] && [ -f "${TREE_DIR}/payload/vendor-blobs/fwtable1.bin" ]; then
-    BLOBS_DIR="${TREE_DIR}/payload/vendor-blobs"
+BOOT_META_MODE="clean-room"
+BLOBS_DIR=""
+if [ -n "$VENDOR_DIR" ]; then
+    BOOT_META_MODE="vendor-blobs"
+    BLOBS_DIR="$VENDOR_DIR"
 fi
 
 # Locate SSH keys file
@@ -203,21 +208,32 @@ missing=0
 for f in \
     "${TREE_DIR}/sata.uImage" \
     "${TREE_DIR}/rescue.sata.dtb" \
+    "${TREE_DIR}/rescue.root.sata.cpio.gz_pad.img" \
     "${TREE_DIR}/payload/sataboot-rootfs.bin" \
     "${TREE_DIR}/payload/modules.tar.xz" \
     "${TREE_DIR}/payload/verona-tool" \
-    "${TREE_DIR}/payload/rootfs/${DISTRO}-arm64.tar.xz" \
-    "${BLOBS_DIR}/fwtable1.bin" \
-    "${BLOBS_DIR}/7.img" "${BLOBS_DIR}/9.img" "${BLOBS_DIR}/10.img" \
-    "${BLOBS_DIR}/11.img" "${BLOBS_DIR}/12.img" "${BLOBS_DIR}/13.img" \
-    "${BLOBS_DIR}/14.img" "${BLOBS_DIR}/15.img" "${BLOBS_DIR}/16.img" \
-    "${BLOBS_DIR}/17.img" "${BLOBS_DIR}/18.img"
+    "${TREE_DIR}/payload/rootfs/${DISTRO}-arm64.tar.xz"
 do
     if [ ! -s "$f" ]; then
         printf 'ERROR: Missing required file: %s\n' "$f" >&2
         missing=$((missing + 1))
     fi
 done
+
+if [ "$BOOT_META_MODE" = "vendor-blobs" ]; then
+    for f in \
+        "${BLOBS_DIR}/fwtable1.bin" \
+        "${BLOBS_DIR}/7.img" "${BLOBS_DIR}/9.img" "${BLOBS_DIR}/10.img" \
+        "${BLOBS_DIR}/11.img" "${BLOBS_DIR}/12.img" "${BLOBS_DIR}/13.img" \
+        "${BLOBS_DIR}/14.img" "${BLOBS_DIR}/15.img" "${BLOBS_DIR}/16.img" \
+        "${BLOBS_DIR}/17.img" "${BLOBS_DIR}/18.img"
+    do
+        if [ ! -s "$f" ]; then
+            printf 'ERROR: Missing required vendor blob: %s\n' "$f" >&2
+            missing=$((missing + 1))
+        fi
+    done
+fi
 [ "$missing" -eq 0 ] || exit 1
 
 if [ "$SSH_ALLOW_PASSWORD" = "no" ] && { [ -z "$SSH_KEYS_PATH" ] || [ ! -s "$SSH_KEYS_PATH" ]; }; then
@@ -254,7 +270,7 @@ printf '[3/8] Computing GPT layout and SSD Over-Provisioning for %s...\n' "$TARG
 wdmch_layout_compute "$TOTAL_SECTORS"
 wdmch_layout_print_summary
 
-printf '  Mode              : DIRECT PC-TO-SSD FLASH (no USB rescue stick needed!)\n'
+printf '  Mode              : DIRECT PC-TO-SSD FLASH (boot metadata: %s)\n' "$BOOT_META_MODE"
 printf '  Distro            : %s\n' "$DISTRO"
 printf '  Hostname / TZ     : %s / %s\n' "$HOSTNAME" "$TIMEZONE"
 printf '  Network           : %s %s\n' "$NET_MODE" "${STATIC_IP}"
@@ -323,11 +339,38 @@ while [ ! -b "$ROOT_PART_DEV" ] && [ "$tries" -lt 15 ]; do
 done
 [ -b "$ROOT_PART_DEV" ] || { printf 'ERROR: %s did not appear\n' "$ROOT_PART_DEV" >&2; exit 1; }
 
-printf '[6/8] Writing vendor firmware partitions (p1 base table, p7, p9..p18)...\n'
-dd if="${BLOBS_DIR}/fwtable1.bin" of="$(wdmch_part_path "$WORK_DEV" 1)" bs=1M conv=fsync status=none
-for p in 7 9 10 11 12 13 14 15 16 17 18; do
-    dd if="${BLOBS_DIR}/${p}.img" of="$(wdmch_part_path "$WORK_DEV" "$p")" bs=1M conv=fsync status=none
-done
+if [ "$BOOT_META_MODE" = "vendor-blobs" ]; then
+    printf '[6/8] Writing user-supplied vendor firmware partitions (p1 base table, p7, p9..p18)...\n'
+    dd if="${BLOBS_DIR}/fwtable1.bin" of="$(wdmch_part_path "$WORK_DEV" 1)" bs=1M conv=fsync status=none
+    for p in 7 9 10 11 12 13 14 15 16 17 18; do
+        dd if="${BLOBS_DIR}/${p}.img" of="$(wdmch_part_path "$WORK_DEV" "$p")" bs=1M conv=fsync status=none
+    done
+else
+    printf '[6/8] Initializing 100%% clean-room boot partitions (p1 FW_TABLE, p18 CONFIG FAT32; zero vendor blobs)...\n'
+    CLEAN_FW="${TREE_DIR}/payload/clean-boot/fwtable-clean.bin"
+    CLEAN_CFG_XZ="${TREE_DIR}/payload/clean-boot/config-part.img.xz"
+    if [ ! -s "$CLEAN_FW" ]; then
+        CLEAN_FW="${REPO_ROOT}/build/clean-boot/fwtable-clean.bin"
+        python3 "${SCRIPT_DIR}/gen-clean-fwtable.py" -o "$CLEAN_FW"
+    fi
+    dd if="$CLEAN_FW" of="$(wdmch_part_path "$WORK_DEV" 1)" bs=1024 conv=fsync status=none
+    for p in 7 11 12 13 14 15 17; do
+        dd if=/dev/zero of="$(wdmch_part_path "$WORK_DEV" "$p")" bs=4096 count=1 conv=fsync status=none
+    done
+    if [ -s "$CLEAN_CFG_XZ" ]; then
+        xz -dc "$CLEAN_CFG_XZ" | dd of="$(wdmch_part_path "$WORK_DEV" 18)" bs=1M conv=fsync status=none
+    else
+        # Format p18 live and write 16-byte bootConfig
+        CFG_PART_DEV="$(wdmch_part_path "$WORK_DEV" 18)"
+        mkfs.vfat -F 32 -n CONFIG "$CFG_PART_DEV" >/dev/null
+        cfg_mnt="$(mktemp -d)"
+        mount "$CFG_PART_DEV" "$cfg_mnt"
+        printf '0:F:0:;\000\000\000\000\000\000\000\000\000' > "${cfg_mnt}/bootConfig"
+        sync
+        umount "$cfg_mnt"
+        rmdir "$cfg_mnt"
+    fi
+fi
 
 printf '[7/8] Formatting filesystems and deploying %s rootfs + kernel 6.18 modules...\n' "$DISTRO"
 mkfs.ext4 -F -L WDMCH_ROOT "$ROOT_PART_DEV" >/dev/null
@@ -473,12 +516,24 @@ rmdir "$TARGET_MNT"
 TARGET_MNT=""
 
 printf '[8/8] Flashing kernel 6.18, sataboot initrd, and DTB to SATA boot slots via verona-tool...\n'
-"$VERONA_HOST" \
-    --platform monarch \
-    --device "$WORK_DEV" \
-    --write --kernel="${TREE_DIR}/sata.uImage" \
-    --write --rootfs="${TREE_DIR}/payload/sataboot-rootfs.bin" \
-    --write --dtb="${TREE_DIR}/rescue.sata.dtb"
+if [ "$BOOT_META_MODE" = "clean-room" ]; then
+    "$VERONA_HOST" \
+        --platform monarch \
+        --device "$WORK_DEV" \
+        --write --kernel="${TREE_DIR}/sata.uImage" \
+        --write --rootfs="${TREE_DIR}/payload/sataboot-rootfs.bin" \
+        --write --dtb="${TREE_DIR}/rescue.sata.dtb" \
+        --write "0:${TREE_DIR}/sata.uImage" \
+        --write "1:${TREE_DIR}/rescue.sata.dtb" \
+        --write "2:${TREE_DIR}/rescue.root.sata.cpio.gz_pad.img"
+else
+    "$VERONA_HOST" \
+        --platform monarch \
+        --device "$WORK_DEV" \
+        --write --kernel="${TREE_DIR}/sata.uImage" \
+        --write --rootfs="${TREE_DIR}/payload/sataboot-rootfs.bin" \
+        --write --dtb="${TREE_DIR}/rescue.sata.dtb"
+fi
 
 "$VERONA_HOST" --platform monarch --device "$WORK_DEV" --list
 sync

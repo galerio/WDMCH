@@ -6,8 +6,8 @@ DIST_DIR  ?= dist
 VENDOR_DIR ?= vendor-blobs
 CONFIG_FILE ?= config/wdmch-install.conf.example
 
-.PHONY: help lint test test-config test-layout test-safety test-direct fetch \
-        sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
+.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot \
+        fetch clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
 
 help:
 	@echo "WDMCH Linux 6.18 Multi-Distro Installer"
@@ -36,7 +36,7 @@ lint:
 		provisioning/alpine/*.sh \
 		tests/*.sh
 
-test: test-config test-layout test-safety test-direct
+test: test-config test-layout test-safety test-direct test-clean-boot
 	@echo "ALL TESTS PASSED."
 
 test-config:
@@ -51,8 +51,14 @@ test-safety:
 test-direct:
 	bash tests/test-direct-flash.sh
 
+test-clean-boot:
+	bash tests/test-clean-boot.sh
+
 fetch:
 	bash builder/fetch-upstream.sh "$(BUILD_DIR)"
+
+clean-boot:
+	bash builder/build-clean-boot-parts.sh "$(BUILD_DIR)"
 
 sataboot: fetch
 	bash builder/build-sataboot-initrd.sh "$(BUILD_DIR)"
@@ -66,7 +72,7 @@ rootfs-debian13:
 rootfs-alpine:
 	bash builder/build-rootfs-alpine.sh "$(BUILD_DIR)"
 
-build-usb: fetch sataboot rescue rootfs-debian13 rootfs-alpine
+build-usb: fetch clean-boot sataboot rescue rootfs-debian13 rootfs-alpine
 	bash builder/assemble-usb-tree.sh "$(BUILD_DIR)" "$(DIST_DIR)" "$(VENDOR_DIR)"
 
 clean:

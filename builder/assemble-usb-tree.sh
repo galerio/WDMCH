@@ -15,7 +15,7 @@ VENDOR_DIR="${3:-${REPO_ROOT}/vendor-blobs}"
 
 TREE="${DIST_DIR}/usb-tree"
 rm -rf "$TREE"
-mkdir -p "${TREE}/payload/rootfs" "${TREE}/payload/provisioning" "${TREE}/payload/vendor-blobs"
+mkdir -p "${TREE}/payload/rootfs" "${TREE}/payload/provisioning" "${TREE}/payload/clean-boot" "${TREE}/payload/vendor-blobs"
 
 # Fixed root-level bootloader filenames (NO boot/ subdirectory!)
 cp -a "${BUILD_DIR}/upstream/sata.uImage"              "${TREE}/sata.uImage"
@@ -31,6 +31,10 @@ fi
 if [ -f "${REPO_ROOT}/config/authorized_keys" ]; then
     cp -a "${REPO_ROOT}/config/authorized_keys" "${TREE}/authorized_keys"
 fi
+
+# Clean-room open-source boot metadata (100% blob-free default!)
+cp -a "${BUILD_DIR}/clean-boot/fwtable-clean.bin"  "${TREE}/payload/clean-boot/fwtable-clean.bin"
+cp -a "${BUILD_DIR}/clean-boot/config-part.img.xz" "${TREE}/payload/clean-boot/config-part.img.xz"
 
 # Payload artifacts
 cp -a "${BUILD_DIR}/sataboot-rootfs.bin"         "${TREE}/payload/sataboot-rootfs.bin"
@@ -52,16 +56,16 @@ if [ -d "$VENDOR_DIR" ] && [ -f "${VENDOR_DIR}/fwtable1.bin" ]; then
             cp -a "${VENDOR_DIR}/${f}" "${TREE}/payload/vendor-blobs/${f}"
         fi
     done
-    printf '[assemble] Included local vendor-blobs from %s\n' "$VENDOR_DIR"
+    printf '[assemble] Included optional local vendor-blobs from %s\n' "$VENDOR_DIR"
 else
     cat > "${TREE}/payload/vendor-blobs/README.txt" <<'EOF'
-Place your locally extracted WD Monarch firmware blobs here before installing
-onto a blank SSD:
-  fwtable1.bin, 7.img, 9.img, 10.img, 11.img, 12.img, 13.img, 14.img, 15.img,
-  16.img, 17.img, 18.img
-See docs/VENDOR-BLOBS.md for extraction instructions.
+OPTIONAL FALLBACK DIRECTORY — NOT REQUIRED!
+By default, WDMCH installs 100% blob-free using payload/clean-boot/
+(clean-room VERONA FW_TABLE + FAT32 CONFIG partition + open-source GOLD rescue).
+Only populate this folder if you explicitly want --use-vendor-blobs mode.
+See docs/BLOB-FREE-BOOT.md and docs/VENDOR-BLOBS.md for details.
 EOF
-    printf '[assemble] NOTE: vendor-blobs/ not found — staged placeholder README.txt (safe for OSS release).\n'
+    printf '[assemble] 100%% blob-free USB tree assembled (clean-boot included).\n'
 fi
 
 # Verify bootloader contract before checksums
@@ -74,7 +78,8 @@ fi
 (
     cd "$TREE"
     sha256sum sata.uImage rescue.sata.dtb rescue.root.sata.cpio.gz_pad.img \
-              payload/sataboot-rootfs.bin payload/modules.tar.xz payload/verona-tool > SHA256SUMS
+              payload/sataboot-rootfs.bin payload/modules.tar.xz payload/verona-tool \
+              payload/clean-boot/fwtable-clean.bin payload/clean-boot/config-part.img.xz > SHA256SUMS
 )
 
 cat > "${TREE}/manifest.json" <<EOF

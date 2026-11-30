@@ -7,7 +7,7 @@ on:
 
 jobs:
   lint-and-test:
-    name: ShellCheck & Automated Installer Tests
+    name: ShellCheck, Clean-Room Boot & Automated Installer Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -16,7 +16,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y shellcheck fdisk
+          sudo apt-get install -y shellcheck fdisk dosfstools mtools xz-utils golang-go python3
 
       - name: Ensure no proprietary vendor blobs or secrets are tracked
         run: |
@@ -27,17 +27,30 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Unix LF line endings on shell scripts
+      - name: Verify Unix LF line endings on shell & Python scripts
         run: |
-          bad="$(grep -rl $'\r' builder/*.sh installer/*.sh installer/lib/*.sh provisioning/*.sh provisioning/*/*.sh tests/*.sh || true)"
+          bad="$(grep -rl $'\r' builder/*.sh builder/*.py installer/*.sh installer/lib/*.sh provisioning/*.sh provisioning/*/*.sh tests/*.sh || true)"
           if [ -n "$bad" ]; then
-            echo "ERROR: CRLF line endings found in shell scripts:"
+            echo "ERROR: CRLF line endings found in Unix scripts:"
             echo "$bad"
             exit 1
           fi
 
-      - name: Run ShellCheck
-        run: make lint
+      - name: Run ShellCheck & Python syntax check
+        run: |
+          make lint
+          python3 -m py_compile builder/gen-clean-fwtable.py
 
-      - name: Run automated test suite (config, GPT/OP math, live sfdisk, guards)
+      - name: Build host verona-tool from pinned commit for live clean-room FW_TABLE testing
+        run: |
+          set -euo pipefail
+          . config/sources.lock.env
+          git clone --filter=blob:none "$VERONA_REPO" /tmp/verona-ci
+          git -C /tmp/verona-ci fetch --depth 1 origin "$VERONA_COMMIT" 2>/dev/null || true
+          git -C /tmp/verona-ci checkout --force "$VERONA_COMMIT"
+          (cd /tmp/verona-ci && CGO_ENABLED=0 go build -o /tmp/verona-tool-host ./cmd/verona-tool)
+
+      - name: Run full automated test suite (config, GPT/OP, live sfdisk, live verona-tool clean-room, guards)
+        env:
+          VERONA_TEST_BIN: /tmp/verona-tool-host
         run: make test

@@ -14,6 +14,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 USB_ROOT="/mnt"
 CONFIG_PATH=""
 TARGET_DEV=""
+BOOT_META_MODE="clean-room"
 DRY_RUN=0
 ASSUME_YES=0
 
@@ -22,23 +23,26 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --config FILE     Path to wdmch-install.conf (default: <usb-root>/wdmch-install.conf)
-  --device DEV      Internal SATA disk (default: auto-detect single SATA disk)
-  --usb-root DIR    Mounted FAT32 USB rescue root (default: /mnt)
-  --dry-run         Validate config, compute partition/OP plan, write NOTHING
-  --yes             Skip interactive confirmation prompt
-  -h, --help        Show this help
+  --config FILE       Path to wdmch-install.conf (default: <usb-root>/wdmch-install.conf)
+  --device DEV        Internal SATA disk (default: auto-detect single SATA disk)
+  --usb-root DIR      Mounted FAT32 USB rescue root (default: /mnt)
+  --use-vendor-blobs  Optional fallback: write user-supplied payload/vendor-blobs/
+                      instead of default 100% blob-free clean-room boot metadata
+  --dry-run           Validate config, compute partition/OP plan, write NOTHING
+  --yes               Skip interactive confirmation prompt
+  -h, --help          Show this help
 EOF
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --config)   CONFIG_PATH="$2"; shift 2 ;;
-        --device)   TARGET_DEV="$2"; shift 2 ;;
-        --usb-root) USB_ROOT="$2"; shift 2 ;;
-        --dry-run)  DRY_RUN=1; shift ;;
-        --yes)      ASSUME_YES=1; shift ;;
-        -h|--help)  usage; exit 0 ;;
+        --config)           CONFIG_PATH="$2"; shift 2 ;;
+        --device)           TARGET_DEV="$2"; shift 2 ;;
+        --usb-root)         USB_ROOT="$2"; shift 2 ;;
+        --use-vendor-blobs) BOOT_META_MODE="vendor-blobs"; shift ;;
+        --dry-run)          DRY_RUN=1; shift ;;
+        --yes)              ASSUME_YES=1; shift ;;
+        -h|--help)          usage; exit 0 ;;
         *)
             printf 'ERROR: Unknown option: %s\n' "$1" >&2
             usage >&2
@@ -60,9 +64,9 @@ if [ -z "$TARGET_DEV" ]; then
     TARGET_DEV="$(wdmch_detect_sata_disk)"
 fi
 
-printf '[2/8] Running safety guards on target: %s\n' "$TARGET_DEV"
+printf '[2/8] Running safety guards on target: %s (boot metadata: %s)\n' "$TARGET_DEV" "$BOOT_META_MODE"
 wdmch_guard_target_device "$TARGET_DEV" "$USB_ROOT"
-wdmch_guard_payload "$USB_ROOT" "$DISTRO"
+wdmch_guard_payload "$USB_ROOT" "$DISTRO" "$BOOT_META_MODE"
 
 # Determine total 512-byte sectors of target disk
 if [ -f "$TARGET_DEV" ]; then
@@ -145,12 +149,23 @@ if [ ! -b "$ROOT_PART_DEV" ]; then
     exit 1
 fi
 
-printf '[6/8] Writing vendor firmware partitions (p1 base table, p7, p9..p18)...\n'
-BLOBS_DIR="${USB_ROOT}/payload/vendor-blobs"
-dd if="${BLOBS_DIR}/fwtable1.bin" of="$(wdmch_part_path "$TARGET_DEV" 1)" bs=1M conv=fsync status=none
-for p in 7 9 10 11 12 13 14 15 16 17 18; do
-    dd if="${BLOBS_DIR}/${p}.img" of="$(wdmch_part_path "$TARGET_DEV" "$p")" bs=1M conv=fsync status=none
-done
+if [ "$BOOT_META_MODE" = "vendor-blobs" ]; then
+    printf '[6/8] Writing user-supplied vendor firmware partitions (p1 base table, p7, p9..p18)...\n'
+    BLOBS_DIR="${USB_ROOT}/payload/vendor-blobs"
+    dd if="${BLOBS_DIR}/fwtable1.bin" of="$(wdmch_part_path "$TARGET_DEV" 1)" bs=1M conv=fsync status=none
+    for p in 7 9 10 11 12 13 14 15 16 17 18; do
+        dd if="${BLOBS_DIR}/${p}.img" of="$(wdmch_part_path "$TARGET_DEV" "$p")" bs=1M conv=fsync status=none
+    done
+else
+    printf '[6/8] Initializing 100%% clean-room boot partitions (p1 FW_TABLE, p18 CONFIG FAT32; zero vendor blobs)...\n'
+    CLEAN_DIR="${USB_ROOT}/payload/clean-boot"
+    dd if="${CLEAN_DIR}/fwtable-clean.bin" of="$(wdmch_part_path "$TARGET_DEV" 1)" bs=1024 conv=fsync status=none
+    # Clear unused legacy placeholders (AFW_A/B/GOLD disabled in FW_TABLE; BOOTCODE/BL31/BL32 live in SPI-NOR)
+    for p in 7 11 12 13 14 15 17; do
+        dd if=/dev/zero of="$(wdmch_part_path "$TARGET_DEV" "$p")" bs=4096 count=1 conv=fsync status=none
+    done
+    xz -dc "${CLEAN_DIR}/config-part.img.xz" | dd of="$(wdmch_part_path "$TARGET_DEV" 18)" bs=1M conv=fsync status=none
+fi
 
 printf '[7/8] Formatting filesystems and deploying %s rootfs + kernel modules...\n' "$DISTRO"
 mkfs.ext4 -F -L WDMCH_ROOT "$ROOT_PART_DEV"
@@ -347,12 +362,26 @@ umount "$TARGET_MNT"
 trap - EXIT
 
 printf '[8/8] Flashing kernel 6.18, sataboot initrd, and DTB to SATA boot slots via verona-tool...\n'
-"${USB_ROOT}/payload/verona-tool" \
-    --platform monarch \
-    --device "$TARGET_DEV" \
-    --write --kernel="${USB_ROOT}/sata.uImage" \
-    --write --rootfs="${USB_ROOT}/payload/sataboot-rootfs.bin" \
-    --write --dtb="${USB_ROOT}/rescue.sata.dtb"
+if [ "$BOOT_META_MODE" = "clean-room" ]; then
+    # Populate BOTH active/backup slots (5,12,9,8,7,6) AND replace GOLD slots (0,1,2)
+    # with our safe open-source 6.18 rescue environment (disarming WD's factory reset).
+    "${USB_ROOT}/payload/verona-tool" \
+        --platform monarch \
+        --device "$TARGET_DEV" \
+        --write --kernel="${USB_ROOT}/sata.uImage" \
+        --write --rootfs="${USB_ROOT}/payload/sataboot-rootfs.bin" \
+        --write --dtb="${USB_ROOT}/rescue.sata.dtb" \
+        --write "0:${USB_ROOT}/sata.uImage" \
+        --write "1:${USB_ROOT}/rescue.sata.dtb" \
+        --write "2:${USB_ROOT}/rescue.root.sata.cpio.gz_pad.img"
+else
+    "${USB_ROOT}/payload/verona-tool" \
+        --platform monarch \
+        --device "$TARGET_DEV" \
+        --write --kernel="${USB_ROOT}/sata.uImage" \
+        --write --rootfs="${USB_ROOT}/payload/sataboot-rootfs.bin" \
+        --write --dtb="${USB_ROOT}/rescue.sata.dtb"
+fi
 
 "${USB_ROOT}/payload/verona-tool" --platform monarch --device "$TARGET_DEV" --list
 sync
