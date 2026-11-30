@@ -13,6 +13,10 @@ BUILD_DIR="${1:-${REPO_ROOT}/build}"
 DIST_DIR="${2:-${REPO_ROOT}/dist}"
 VENDOR_DIR="${3:-${REPO_ROOT}/vendor-blobs}"
 
+mkdir -p "$BUILD_DIR" "$DIST_DIR"
+BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
+DIST_DIR="$(cd -- "$DIST_DIR" && pwd)"
+
 TREE="${DIST_DIR}/usb-tree"
 rm -rf "$TREE"
 mkdir -p "${TREE}/payload/rootfs" "${TREE}/payload/provisioning" "${TREE}/payload/clean-boot" "${TREE}/payload/vendor-blobs"

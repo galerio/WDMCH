@@ -16,6 +16,8 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 . "${REPO_ROOT}/config/sources.lock.env"
 
 BUILD_DIR="${1:-${REPO_ROOT}/build}"
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
 UPSTREAM_DIR="${BUILD_DIR}/upstream"
 WORK_DIR="${BUILD_DIR}/sataboot-work"
 OUT_BIN="${BUILD_DIR}/sataboot-rootfs.bin"

@@ -10,6 +10,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 BUILD_DIR="${1:-${REPO_ROOT}/build}"
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
 CLEAN_DIR="${BUILD_DIR}/clean-boot"
 mkdir -p "$CLEAN_DIR"
 

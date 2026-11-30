@@ -11,6 +11,8 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 . "${REPO_ROOT}/config/sources.lock.env"
 
 BUILD_DIR="${1:-${REPO_ROOT}/build}"
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
 UPSTREAM_DIR="${BUILD_DIR}/upstream"
 ROOTFS_DIR="${BUILD_DIR}/rootfs-alpine324"
 OUT_TAR="${BUILD_DIR}/alpine324-arm64.tar.xz"
@@ -50,24 +52,32 @@ chroot "$ROOTFS_DIR" /bin/sh -c '
         chrony tzdata ca-certificates curl \
         e2fsprogs btrfs-progs util-linux zram-init
 
-    rc-update add devfs sysinit
-    rc-update add dmesg sysinit
-    rc-update add udev sysinit
-    rc-update add udev-trigger sysinit
-    rc-update add udev-settle sysinit
-    rc-update add modules boot
-    rc-update add hwclock boot
-    rc-update add sysctl boot
-    rc-update add hostname boot
-    rc-update add bootmisc boot
-    rc-update add networking boot
-    rc-update add urandom boot
-    rc-update add sshd default
-    rc-update add chronyd default
-    rc-update add local default
-    rc-update add killprocs shutdown
-    rc-update add mount-ro shutdown
-    rc-update add savecache shutdown
+    add_svc() {
+        if [ -e "/etc/init.d/$1" ]; then
+            rc-update add "$1" "$2"
+        else
+            printf 'WARN: OpenRC service /etc/init.d/%s not found; skipping\n' "$1"
+        fi
+    }
+
+    add_svc devfs sysinit
+    add_svc dmesg sysinit
+    add_svc udev sysinit
+    add_svc udev-trigger sysinit
+    add_svc udev-settle sysinit
+    add_svc modules boot
+    add_svc hwclock boot
+    add_svc sysctl boot
+    add_svc hostname boot
+    add_svc bootmisc boot
+    add_svc networking boot
+    add_svc urandom boot
+    add_svc sshd default
+    add_svc chronyd default
+    add_svc local default
+    add_svc killprocs shutdown
+    add_svc mount-ro shutdown
+    add_svc savecache shutdown
 
     rm -f /etc/ssh/ssh_host_* /var/cache/apk/*
 '

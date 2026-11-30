@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 BUILD_DIR="${1:-${REPO_ROOT}/build}"
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
 UPSTREAM_DIR="${BUILD_DIR}/upstream"
 WORK_DIR="${BUILD_DIR}/rescue-work"
 OUT_IMG="${BUILD_DIR}/rescue.root.sata.cpio.gz_pad.img"

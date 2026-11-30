@@ -9,6 +9,8 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 . "${REPO_ROOT}/config/sources.lock.env"
 
 BUILD_DIR="${1:-${REPO_ROOT}/build}"
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
 ROOTFS_DIR="${BUILD_DIR}/rootfs-debian13"
 OUT_TAR="${BUILD_DIR}/debian13-arm64.tar.xz"
 
