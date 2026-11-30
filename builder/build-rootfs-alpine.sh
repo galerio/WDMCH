@@ -42,8 +42,7 @@ if [ "$(uname -m)" != "aarch64" ] && [ -x /usr/bin/qemu-aarch64-static ]; then
     cp /usr/bin/qemu-aarch64-static "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
 fi
 
-chroot "$ROOTFS_DIR" /bin/sh -c '
-    set -eu
+chroot "$ROOTFS_DIR" /bin/sh -eu <<'EOF'
     apk update
     apk add --no-cache \
         alpine-base openrc busybox-openrc \
@@ -80,7 +79,7 @@ chroot "$ROOTFS_DIR" /bin/sh -c '
     add_svc savecache shutdown
 
     rm -f /etc/ssh/ssh_host_* /var/cache/apk/*
-'
+EOF
 
 : > "${ROOTFS_DIR}/etc/resolv.conf"
 rm -f "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
