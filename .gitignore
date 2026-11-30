@@ -24,7 +24,9 @@ authorized_keys
 id_rsa*
 id_ed25519*
 
-# OS / editor artifacts
+# OS / editor / Python cache artifacts
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
 *.swp
