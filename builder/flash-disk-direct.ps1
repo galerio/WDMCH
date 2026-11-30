@@ -1,11 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    Direct-to-SSD WDMCH Provisioning Tool for Windows (via WSL2 raw disk mount).
+    Direct-to-Disk WDMCH Provisioning Tool for Windows (via WSL2 raw disk mount).
 
 .DESCRIPTION
-    Prepares a SATA SSD connected to your Windows PC (e.g. via a USB-to-SATA
-    adapter) so you can simply install it into a WD My Cloud Home and power on
-    — NO WDMCH USB rescue stick required!
+    Prepares a SATA SSD or mechanical NAS HDD connected to your Windows PC (via
+    a USB-to-SATA adapter/12V dock or internal SATA port) so you can simply
+    install it into a WD My Cloud Home and power on — NO WDMCH USB rescue stick
+    required!
+
+    Automatically passes Windows Get-PhysicalDisk MediaType (SSD vs HDD) as a
+    hint into WSL2 so Over-Provisioning, blkdiscard, and fstrim adapt properly
+    even behind Hyper-V virtual SCSI passthrough.
 
     Because Windows cannot natively create Linux ext4 filesystems or preserve
     POSIX rootfs ownership/permissions/symlinks, this script safely attaches the
@@ -14,21 +19,23 @@
     on exit (even if an error occurs).
 
 .EXAMPLE
-    # List candidate external/non-system disks safely (read-only):
+    # List candidate external/non-system disks safely (read-only, includes SSD/HDD MediaType):
     .\builder\flash-disk-direct.ps1 -ListDisks
 
 .EXAMPLE
     # Dry-run on PhysicalDrive2 (shows exact GPT & Over-Provisioning plan, writes NOTHING):
-    .\builder\flash-disk-direct.ps1 -DiskNumber 2 -ConfigPath .\config\wdmch-install.conf -TreePath .\dist\usb-tree -VendorBlobsPath .\vendor-blobs -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub" -DryRun
+    .\builder\flash-disk-direct.ps1 -DiskNumber 2 -ConfigPath .\config\wdmch-install.conf -TreePath .\dist\usb-tree -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub" -DryRun
 
 .EXAMPLE
-    # Flash PhysicalDrive2 directly (requires Administrator PowerShell + WSL2 distro):
-    .\builder\flash-disk-direct.ps1 -DiskNumber 2 -ConfigPath .\config\wdmch-install.conf -TreePath .\dist\usb-tree -VendorBlobsPath .\vendor-blobs -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
+    # Flash a 4 TB mechanical NAS HDD directly (explicit -DiskType hdd optional if MediaType=HDD):
+    .\builder\flash-disk-direct.ps1 -DiskNumber 2 -DiskType hdd -ConfigPath .\config\wdmch-install.conf -TreePath .\dist\usb-tree -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
 #>
 [CmdletBinding()]
 param(
     [switch]$ListDisks,
     [int]$DiskNumber = -1,
+    [ValidateSet('', 'auto', 'ssd', 'hdd')]
+    [string]$DiskType = "",
     [string]$WslDistro = "",
     [string]$ConfigPath = ".\config\wdmch-install.conf",
     [string]$TreePath = ".\dist\usb-tree",
@@ -40,10 +47,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Get-DiskMediaType([int]$Num) {
+    try {
+        $pd = Get-PhysicalDisk -ErrorAction Stop | Where-Object { $_.DeviceId -eq "$Num" } | Select-Object -First 1
+        if ($null -ne $pd -and -not [string]::IsNullOrWhiteSpace($pd.MediaType)) {
+            return "$($pd.MediaType)"
+        }
+    } catch {
+        # Storage WMI may be restricted on some non-elevated sessions
+    }
+    return "Unspecified"
+}
+
 function Show-CandidateDisks {
     Write-Host "=== Candidate Non-System Disks ===" -ForegroundColor Cyan
     Get-Disk | Where-Object { -not $_.IsBoot -and -not $_.IsSystem } |
-        Select-Object Number, FriendlyName, BusType, @{N='SizeGiB';E={[math]::Round($_.Size/1GB, 2)}}, PartitionStyle, OperationalStatus |
+        Select-Object Number, FriendlyName, @{N='MediaType';E={Get-DiskMediaType $_.Number}}, BusType, LogicalSectorSize, @{N='SizeGiB';E={[math]::Round($_.Size/1GB, 2)}}, PartitionStyle, OperationalStatus |
         Format-Table -AutoSize
 }
 
@@ -73,6 +92,10 @@ $disk = Get-Disk -Number $DiskNumber -ErrorAction Stop
 if ($disk.IsBoot -or $disk.IsSystem) {
     throw "SAFETY GUARD: Disk $DiskNumber ($($disk.FriendlyName)) is a Windows Boot/System disk. REFUSING to touch it!"
 }
+if ($disk.LogicalSectorSize -gt 0 -and $disk.LogicalSectorSize -ne 512) {
+    throw "SAFETY GUARD: Disk $DiskNumber reports LogicalSectorSize=$($disk.LogicalSectorSize) bytes (native 4Kn is unsupported by Monarch U-Boot; use a 512n or 512e drive)."
+}
+$mediaType = Get-DiskMediaType $DiskNumber
 
 $RepoRootWin = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ConfigWin   = (Resolve-Path $ConfigPath).Path
@@ -93,7 +116,7 @@ function Convert-ToWslPath([string]$WinPath) {
 
 $physPath = "\\.\PhysicalDrive$DiskNumber"
 Write-Host ""
-Write-Host "Target Disk : $physPath ($($disk.FriendlyName), $([math]::Round($disk.Size/1GB, 2)) GiB, Bus=$($disk.BusType))" -ForegroundColor Yellow
+Write-Host "Target Disk : $physPath ($($disk.FriendlyName), MediaType=$mediaType, $([math]::Round($disk.Size/1GB, 2)) GiB, Bus=$($disk.BusType), Sector=$($disk.LogicalSectorSize)B)" -ForegroundColor Yellow
 
 if (-not $DryRun -and -not $Yes) {
     Write-Host "WARNING: ALL DATA ON DISK $DiskNumber WILL BE PERMANENTLY DESTROYED!" -ForegroundColor Red
@@ -140,9 +163,17 @@ try {
         $keysWsl = Convert-ToWslPath $KeysWin
         $keysArg = "--ssh-keys '$keysWsl'"
     }
+    $diskTypeArg = ""
+    if ($DiskType -ne "") {
+        $diskTypeArg = "--disk-type '$DiskType'"
+    } elseif ($mediaType -eq "SSD") {
+        $diskTypeArg = "--disk-type-hint ssd"
+    } elseif ($mediaType -eq "HDD") {
+        $diskTypeArg = "--disk-type-hint hdd"
+    }
     $modeFlags = if ($DryRun) { "--dry-run" } else { "--yes" }
 
-    $cmd = "sudo bash '$repoWsl/builder/flash-disk-direct.sh' --device '$wslDev' --config '$configWsl' --tree '$treeWsl' $blobsArg $keysArg $modeFlags"
+    $cmd = "sudo bash '$repoWsl/builder/flash-disk-direct.sh' --device '$wslDev' --config '$configWsl' --tree '$treeWsl' $diskTypeArg $blobsArg $keysArg $modeFlags"
     & wsl.exe @wslPrefix -- bash -c $cmd
     if ($LASTEXITCODE -ne 0) {
         throw "flash-disk-direct.sh exited with status $LASTEXITCODE"

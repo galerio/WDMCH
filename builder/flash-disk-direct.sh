@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Direct-to-SSD WDMCH Provisioning Tool (Linux host, or Windows via WSL2).
+# Direct-to-Disk WDMCH Provisioning Tool (Linux host, or Windows via WSL2).
 #
-# Prepares a blank/used SATA SSD attached directly to a PC (via USB-to-SATA
-# adapter or internal SATA port) using wdmch-install.conf — NO WDMCH USB
-# rescue stick required! Just insert the prepared SSD into the WDMCH and boot.
+# Prepares a blank/used SATA SSD or mechanical NAS HDD attached directly to a PC
+# (via USB-to-SATA adapter/dock or internal SATA port) using wdmch-install.conf —
+# NO WDMCH USB rescue stick required! Just insert the prepared drive into the
+# WDMCH and boot.
 #
-# Also supports --image FILE --image-size 64G to create a loopback raw disk
+# Also supports --image FILE --image-size 64G|4T to create a loopback raw disk
 # image for offline testing or bulk imaging.
 set -euo pipefail
 
@@ -24,6 +25,8 @@ TREE_DIR="${REPO_ROOT}/dist/usb-tree"
 VENDOR_DIR=""
 SSH_KEYS_OVERRIDE=""
 TARGET_DEV=""
+DISK_TYPE_OVERRIDE=""
+DISK_TYPE_HINT=""
 IMAGE_PATH=""
 IMAGE_SIZE=""
 DRY_RUN=0
@@ -34,7 +37,8 @@ usage() {
 Usage: sudo $(basename "$0") [options]
 
 Directly partitions, formats, deploys Linux 6.18 + rootfs, and flashes SATA
-boot slots onto a SATA SSD attached to this PC (no USB rescue boot needed!).
+boot slots onto a SATA SSD or mechanical NAS HDD attached to this PC (no USB
+rescue boot needed!).
 
 Default mode is 100% BLOB-FREE (clean-room FW_TABLE + FAT32 CONFIG p18; zero
 proprietary WD binaries required). Pass --vendor-blobs DIR only if you want to
@@ -43,11 +47,12 @@ use legacy user-supplied WD firmware blobs instead.
 Target (choose ONE):
   --device /dev/sdX        Physical disk attached to this PC (USB-SATA or SATA)
   --image FILE             Create & provision a raw disk image file instead
-  --image-size SIZE        Size for --image (e.g. 32G, 64G; default: 32G)
+  --image-size SIZE        Size for --image (e.g. 32G, 64G, 4T; default: 32G)
 
 Inputs:
   --config FILE            Path to wdmch-install.conf (default: config/wdmch-install.conf)
   --tree DIR               Assembled USB kit directory (default: dist/usb-tree)
+  --disk-type TYPE         Override drive profile: auto | ssd | hdd
   --vendor-blobs DIR       OPTIONAL fallback: legacy WD blobs dir (fwtable1.bin, 7,9..18.img)
   --ssh-keys FILE          Override SSH authorized_keys file path
 
@@ -60,16 +65,18 @@ EOF
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --device)       TARGET_DEV="$2"; shift 2 ;;
-        --image)        IMAGE_PATH="$2"; shift 2 ;;
-        --image-size)   IMAGE_SIZE="$2"; shift 2 ;;
-        --config)       CONFIG_PATH="$2"; shift 2 ;;
-        --tree)         TREE_DIR="$2"; shift 2 ;;
-        --vendor-blobs) VENDOR_DIR="$2"; shift 2 ;;
-        --ssh-keys)     SSH_KEYS_OVERRIDE="$2"; shift 2 ;;
-        --dry-run)      DRY_RUN=1; shift ;;
-        --yes)          ASSUME_YES=1; shift ;;
-        -h|--help)      usage; exit 0 ;;
+        --device)         TARGET_DEV="$2"; shift 2 ;;
+        --image)          IMAGE_PATH="$2"; shift 2 ;;
+        --image-size)     IMAGE_SIZE="$2"; shift 2 ;;
+        --config)         CONFIG_PATH="$2"; shift 2 ;;
+        --tree)           TREE_DIR="$2"; shift 2 ;;
+        --disk-type)      DISK_TYPE_OVERRIDE="$2"; shift 2 ;;
+        --disk-type-hint) DISK_TYPE_HINT="$2"; shift 2 ;;
+        --vendor-blobs)   VENDOR_DIR="$2"; shift 2 ;;
+        --ssh-keys)       SSH_KEYS_OVERRIDE="$2"; shift 2 ;;
+        --dry-run)        DRY_RUN=1; shift ;;
+        --yes)            ASSUME_YES=1; shift ;;
+        -h|--help)        usage; exit 0 ;;
         *) printf 'ERROR: Unknown option: %s\n' "$1" >&2; usage >&2; exit 1 ;;
     esac
 done
@@ -117,6 +124,19 @@ guard_host_disk() {
                 exit 1
             fi
         done
+    fi
+
+    # Refuse native 4Kn drives (Monarch U-Boot FW_TABLE requires 512-byte logical sectors)
+    local log_ss=""
+    if [ -r "/sys/block/${base}/queue/logical_block_size" ]; then
+        log_ss="$(tr -d '[:space:]' < "/sys/block/${base}/queue/logical_block_size" 2>/dev/null || true)"
+    elif command -v blockdev >/dev/null 2>&1; then
+        log_ss="$(blockdev --getss "$real_dev" 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    if [ -n "$log_ss" ] && [ "$log_ss" != "512" ]; then
+        printf 'SAFETY GUARD: %s reports logical sector size %s bytes (native 4Kn is unsupported by Monarch U-Boot; use a 512n or 512e drive).\n' \
+            "$real_dev" "$log_ss" >&2
+        exit 1
     fi
 
     # Refuse if any partition on target is currently mounted
@@ -185,6 +205,10 @@ set_root_password_offline() {
 
 printf '[1/8] Loading configuration: %s\n' "$CONFIG_PATH"
 wdmch_config_load "$CONFIG_PATH"
+if [ -n "$DISK_TYPE_OVERRIDE" ]; then
+    DISK_TYPE="$DISK_TYPE_OVERRIDE"
+    wdmch_config_validate
+fi
 
 BOOT_META_MODE="clean-room"
 BLOBS_DIR=""
@@ -246,31 +270,52 @@ if [ -n "$TARGET_DEV" ]; then
     guard_host_disk "$TARGET_DEV"
     TOTAL_SECTORS="$(blockdev --getsz "$TARGET_DEV")"
     TARGET_LABEL="$TARGET_DEV"
+    wdmch_probe_disk_type "$TARGET_DEV" "$DISK_TYPE_HINT"
 else
     IMAGE_SIZE="${IMAGE_SIZE:-32G}"
-    # Parse human size like 32G / 64G / 120G into sectors for dry-run & creation
+    # Parse human size like 32G / 64G / 4T into 512-byte sectors for dry-run & creation
     case "$IMAGE_SIZE" in
+        *T|*t)
+            tb="${IMAGE_SIZE%[Tt]}"
+            _wdmch_is_uint "$tb" || { printf 'ERROR: Invalid --image-size "%s"\n' "$IMAGE_SIZE" >&2; exit 1; }
+            TOTAL_SECTORS=$((tb * 2147483648))
+            ;;
         *G|*g)
             gb="${IMAGE_SIZE%[Gg]}"
+            _wdmch_is_uint "$gb" || { printf 'ERROR: Invalid --image-size "%s"\n' "$IMAGE_SIZE" >&2; exit 1; }
             TOTAL_SECTORS=$((gb * 2097152))
             ;;
         *M|*m)
             mb="${IMAGE_SIZE%[Mm]}"
+            _wdmch_is_uint "$mb" || { printf 'ERROR: Invalid --image-size "%s"\n' "$IMAGE_SIZE" >&2; exit 1; }
             TOTAL_SECTORS=$((mb * 2048))
             ;;
         *)
-            printf 'ERROR: --image-size must end with G or M (e.g. 32G, 64G)\n' >&2
+            printf 'ERROR: --image-size must end with T, G, or M (e.g. 64G, 4T)\n' >&2
             exit 1
             ;;
     esac
     TARGET_LABEL="${IMAGE_PATH} (${IMAGE_SIZE} raw image)"
+    wdmch_probe_disk_type "" "$DISK_TYPE_HINT"
 fi
 
-printf '[3/8] Computing GPT layout and SSD Over-Provisioning for %s...\n' "$TARGET_LABEL"
-wdmch_layout_compute "$TOTAL_SECTORS"
+printf '[3/8] Computing GPT layout and Over-Provisioning for %s...\n' "$TARGET_LABEL"
+wdmch_layout_compute "$TOTAL_SECTORS" "$DETECTED_DISK_TYPE" "$DETECTED_DISK_SOURCE"
 wdmch_layout_print_summary
 
-printf '  Mode              : DIRECT PC-TO-SSD FLASH (boot metadata: %s)\n' "$BOOT_META_MODE"
+if [ "$DISK_TYPE" = "auto" ]; then
+    if [ -n "$TARGET_DEV" ] && [ -z "$DISK_TYPE_HINT" ] && command -v lsblk >/dev/null 2>&1; then
+        target_tran="$(lsblk -dn -o TRAN "$TARGET_DEV" 2>/dev/null | tr -d '[:space:]' || true)"
+        if [ "$target_tran" = "usb" ]; then
+            printf '  NOTE              : USB-SATA bridge detected — verify Disk type (%s) above; if misreported, pass --disk-type ssd|hdd.\n' \
+                "$LAYOUT_DISK_TYPE"
+        fi
+    elif [ -n "$IMAGE_PATH" ]; then
+        printf '  NOTE              : Raw --image defaults to SSD profile unless --disk-type hdd (or DISK_TYPE="hdd") is set.\n'
+    fi
+fi
+
+printf '  Mode              : DIRECT PC-TO-DISK FLASH (boot metadata: %s)\n' "$BOOT_META_MODE"
 printf '  Distro            : %s\n' "$DISTRO"
 printf '  Hostname / TZ     : %s / %s\n' "$HOSTNAME" "$TIMEZONE"
 printf '  Network           : %s %s\n' "$NET_MODE" "${STATIC_IP}"
@@ -317,11 +362,12 @@ if [ -n "$IMAGE_PATH" ]; then
     WORK_DEV="$LOOP_DEV"
 else
     WORK_DEV="$TARGET_DEV"
-    if [ "$SSD_BLKDISCARD" = "yes" ] && command -v blkdiscard >/dev/null 2>&1; then
+    if [ "$LAYOUT_BLKDISCARD_EFFECTIVE" = "yes" ] && command -v blkdiscard >/dev/null 2>&1; then
         printf '[4/8] Issuing blkdiscard (TRIM) across %s for clean SSD Over-Provisioning...\n' "$WORK_DEV"
         blkdiscard -f "$WORK_DEV" || printf 'WARN: blkdiscard not supported over this USB-SATA bridge; continuing.\n'
     else
-        printf '[4/8] Skipping blkdiscard.\n'
+        printf '[4/8] Skipping blkdiscard (disk_type=%s, effective=%s, cfg=%s).\n' \
+            "$LAYOUT_DISK_TYPE" "$LAYOUT_BLKDISCARD_EFFECTIVE" "$SSD_BLKDISCARD"
     fi
 fi
 
@@ -381,7 +427,7 @@ fi
 if [ "$LAYOUT_DATA_PART" -gt 0 ]; then
     DATA_PART_DEV="$(wdmch_part_path "$WORK_DEV" "$LAYOUT_DATA_PART")"
     case "$DATA_FS" in
-        ext4)  mkfs.ext4 -F -L WDMCH_DATA "$DATA_PART_DEV" >/dev/null ;;
+        ext4)  mkfs.ext4 -F -m 0 -L WDMCH_DATA "$DATA_PART_DEV" >/dev/null ;;
         btrfs) mkfs.btrfs -f -L WDMCH_DATA "$DATA_PART_DEV" >/dev/null ;;
     esac
 fi
@@ -539,7 +585,7 @@ fi
 sync
 
 printf '\n============================================================\n'
-printf '  DIRECT SSD PROVISIONING COMPLETED!\n'
+printf '  DIRECT SATA DISK PROVISIONING COMPLETED!\n'
 printf '============================================================\n'
 if [ -n "$TARGET_DEV" ]; then
     printf '  Safely disconnect %s, install it into your WDMCH,\n' "$TARGET_DEV"

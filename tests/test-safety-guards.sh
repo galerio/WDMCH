@@ -57,17 +57,26 @@ printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host\n' > "${USB}/auth
 wdmch_guard_payload "$USB" "debian13" "clean-room" || fail "Clean-room payload guard should pass without vendor blobs"
 ok "100% blob-free clean-room payload guard passes without any vendor blobs"
 
-# 5. End-to-end installer --dry-run against virtual 64 GiB sparse image (blob-free default)
+# 5. End-to-end installer --dry-run against virtual 64 GiB sparse image (SSD default & HDD override)
 cp "${REPO_ROOT}/config/wdmch-install.conf.example" "${USB}/wdmch-install.conf"
 if command -v truncate >/dev/null 2>&1; then
     truncate -s 64G "$FAKE_IMG"
     out="$(ALLOW_FILE_TARGET=1 sh "${REPO_ROOT}/installer/install-wdmch.sh" \
         --dry-run --usb-root "$USB" --device "$FAKE_IMG")"
     printf '%s\n' "$out" | grep -q 'boot metadata: clean-room' || fail "Dry-run not defaulting to clean-room"
+    printf '%s\n' "$out" | grep -q 'Disk type : ssd'           || fail "Dry-run virtual image should default to ssd"
     printf '%s\n' "$out" | grep -q 'WDMCH_ROOT'                || fail "Dry-run output missing WDMCH_ROOT"
     printf '%s\n' "$out" | grep -q 'SSD Over-Provisioning'     || fail "Dry-run output missing Over-Provisioning summary"
     printf '%s\n' "$out" | grep -q 'Nothing was written'       || fail "Dry-run output missing confirmation line"
-    ok "End-to-end blob-free install-wdmch.sh --dry-run passes cleanly"
+    ok "End-to-end blob-free install-wdmch.sh --dry-run (SSD profile) passes cleanly"
+
+    out_hdd="$(ALLOW_FILE_TARGET=1 sh "${REPO_ROOT}/installer/install-wdmch.sh" \
+        --dry-run --disk-type hdd --usb-root "$USB" --device "$FAKE_IMG")"
+    printf '%s\n' "$out_hdd" | grep -q 'Disk type : hdd'             || fail "HDD override not applied in dry-run"
+    printf '%s\n' "$out_hdd" | grep -q 'full capacity allocated'     || fail "HDD dry-run should allocate full capacity"
+    printf '%s\n' "$out_hdd" | grep -q 'blkdiscard=no'               || fail "HDD dry-run should resolve blkdiscard=no"
+    printf '%s\n' "$out_hdd" | grep -q 'weekly fstrim=no'            || fail "HDD dry-run should resolve fstrim=no"
+    ok "End-to-end blob-free install-wdmch.sh --dry-run --disk-type hdd passes cleanly"
 else
     printf '  SKIP: truncate unavailable for dry-run sparse file\n'
 fi

@@ -81,6 +81,20 @@ wdmch_guard_target_device() {
         fi
     fi
 
+    # Refuse native 4Kn drives (Monarch U-Boot FW_TABLE requires 512-byte logical sectors;
+    # standard 512n and Advanced Format 512e HDDs/SSDs all report 512 here).
+    log_ss=""
+    if [ -r "/sys/block/${base_name}/queue/logical_block_size" ]; then
+        log_ss="$(tr -d '[:space:]' < "/sys/block/${base_name}/queue/logical_block_size" 2>/dev/null || true)"
+    elif command -v blockdev >/dev/null 2>&1; then
+        log_ss="$(blockdev --getss "$target" 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    if [ -n "$log_ss" ] && [ "$log_ss" != "512" ]; then
+        printf 'ERROR: Target "%s" reports logical sector size %s bytes (native 4Kn is unsupported by Monarch U-Boot; use a 512n or 512e SATA SSD/HDD).\n' \
+            "$target" "$log_ss" >&2
+        return 1
+    fi
+
     # Refuse if any partition on target is currently mounted at usb_mount or /
     if [ -r /proc/mounts ]; then
         if awk -v d="$target" -v m="$usb_mount" '

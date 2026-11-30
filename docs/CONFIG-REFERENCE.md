@@ -7,14 +7,15 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 | Key | Allowed Values | Default | Description |
 |---|---|---|---|
 | `DISTRO` | `debian13`, `alpine324` | `debian13` | Target OS rootfs deployed to `WDMCH_ROOT` |
+| `DISK_TYPE` | `auto`, `ssd`, `hdd` | `auto` | Drive technology profile (`auto` probes Linux `rotational` flag: `0=ssd`, `1=hdd`) |
 | `ROOT_SIZE_GB` | integer `>= 4` | `20` | Size in GiB of `WDMCH_ROOT` (`ext4`) |
 | `SWAP_SIZE_GB` | integer `0..32` | `0` | Optional on-disk swap in GiB (`0` relies on ZRAM) |
 | `DATA_SIZE_GB` | `auto` or integer `>= 1` | `auto` | Size in GiB of `WDMCH_DATA`, or `auto` to fill space up to OP reserve |
-| `DATA_FS` | `ext4`, `btrfs`, `none` | `ext4` | Filesystem for `WDMCH_DATA` (`none` skips creating data partition) |
+| `DATA_FS` | `ext4`, `btrfs`, `none` | `ext4` | Filesystem for `WDMCH_DATA` (`ext4` uses `-m 0` for full NAS space; `none` skips data partition) |
 | `DATA_MOUNTPOINT` | absolute path | `/mnt/data` | Mount point written to `/etc/fstab` for `LABEL=WDMCH_DATA` |
-| `OVERPROVISION_PCT` | integer `0..80` | `15` | Minimum % of total SSD capacity left unpartitioned at tail |
+| `OVERPROVISION_PCT` | `auto` or integer `0..80` | `auto` | Minimum % of total drive capacity left unpartitioned at tail (`auto` = `15%` on SSD, `0%` on HDD) |
 | `OVERPROVISION_GB` | integer `>= 0` | `0` | Fixed GiB OP reserve; overrides `OVERPROVISION_PCT` when `> 0` |
-| `SSD_BLKDISCARD` | `yes`, `no` | `yes` | Run `blkdiscard` on whole drive before partitioning (critical for used SSDs) |
+| `SSD_BLKDISCARD` | `auto`, `yes`, `no` | `auto` | Run `blkdiscard` on whole drive before partitioning (`auto` = `yes` on SSD, `no` on HDD) |
 
 ## Identity, Network & Security
 
@@ -39,13 +40,14 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 | `ZRAM_SIZE_MB` | `64..2048` | `512` | ZRAM uncompressed target size in MiB |
 | `ZRAM_ALGO` | `zstd`, `lz4`, `lzo-rle` | `zstd` | ZRAM compression algorithm |
 | `CPU_GOVERNOR` | `schedutil`, `ondemand`, `powersave`, `performance` | `schedutil` | CPU frequency scaling governor (600–1400 MHz via G2227 PMIC) |
-| `JOURNALD_VOLATILE` | `yes`, `no` | `yes` | Keep `systemd-journald` strictly in RAM (max 16 MiB) |
-| `ENABLE_FSTRIM_TIMER` | `yes`, `no` | `yes` | Weekly periodic `fstrim` |
+| `JOURNALD_VOLATILE` | `yes`, `no` | `yes` | Keep `systemd-journald` strictly in RAM (max 16 MiB; cuts SSD writes & HDD wakeups) |
+| `ENABLE_FSTRIM_TIMER` | `auto`, `yes`, `no` | `auto` | Weekly periodic `fstrim` (`auto` = enabled on SSD, skipped on mechanical HDD at runtime) |
+| `HDD_SPINDOWN_MINUTES` | integer `0..330` | `0` | Optional mechanical HDD standby timeout in minutes via `hdparm -S` (`0` = disabled; ignored on SSD) |
 | `ENABLE_WATCHDOG` | `yes`, `no` | `yes` | Hardware watchdog daemon (15 s timeout) |
 | `CONTAINER_RUNTIME` | `docker`, `podman`, `none` | `docker` | Container runtime installed on first boot |
 | `FILESHARING` | `none`, `ksmbd`, `samba` | `none` | In-kernel SMB3 (`ksmbd`, ~5 MiB RAM) or native `samba` |
 | `INSTALL_KOPIA` | `yes`, `no` | `no` | Install Kopia CLI (Debian official repo) |
-| `INSTALL_SMARTMONTOOLS` | `yes`, `no` | `yes` | Install `smartctl` for SSD health monitoring |
+| `INSTALL_SMARTMONTOOLS` | `yes`, `no` | `yes` | Install `smartctl` for SSD/HDD SMART health & temperature monitoring |
 | `INSTALL_WIREGUARD` | `yes`, `no` | `no` | Install `wireguard-tools` (kernel module built into 6.18) |
 | `INSTALL_NUT_CLIENT` | `yes`, `no` | `no` | Install Network UPS Tools client |
 | `UNATTENDED_UPGRADES` | `yes`, `no` | `yes` | Automatic security updates (Debian) |

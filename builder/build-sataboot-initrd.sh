@@ -87,9 +87,11 @@ for ko in /lib/modules/phy-rtk-sata.ko /lib/modules/usb-storage.ko /lib/modules/
     [ -f "$ko" ] && insmod "$ko" 2>/dev/null || true
 done
 
-# Wait dynamically for internal SATA link (host1/host2 on ahci_rtd1295)
+# Wait dynamically for internal SATA link (host1/host2 on ahci_rtd1295).
+# Breaks immediately on detection (~1-2s on SSD), while allowing up to 25s
+# for high-capacity 3.5" mechanical NAS HDDs to complete cold spin-up.
 i=0
-while [ "$i" -lt 15 ]; do
+while [ "$i" -lt 25 ]; do
     if [ -e /sys/bus/scsi/devices/1:0:0:0 ] || [ -e /sys/bus/scsi/devices/2:0:0:0 ]; then
         echo "[wdmch-boot] SATA disk detected after ${i}s."
         sleep 1

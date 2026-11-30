@@ -2,7 +2,7 @@
 
 ## 1. Booting the USB Rescue Environment Anytime
 
-The WDMCH U-Boot bootloader always supports USB rescue boot without touching your internal SSD:
+The WDMCH U-Boot bootloader always supports USB rescue boot without touching your internal SATA drive:
 
 1. Power off the WDMCH.
 2. Insert the FAT32 USB installer stick into the rear USB port.

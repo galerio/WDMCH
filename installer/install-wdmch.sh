@@ -14,6 +14,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 USB_ROOT="/mnt"
 CONFIG_PATH=""
 TARGET_DEV=""
+DISK_TYPE_OVERRIDE=""
 BOOT_META_MODE="clean-room"
 DRY_RUN=0
 ASSUME_YES=0
@@ -25,6 +26,7 @@ Usage: $(basename "$0") [options]
 Options:
   --config FILE       Path to wdmch-install.conf (default: <usb-root>/wdmch-install.conf)
   --device DEV        Internal SATA disk (default: auto-detect single SATA disk)
+  --disk-type TYPE    Override target disk profile: auto | ssd | hdd
   --usb-root DIR      Mounted FAT32 USB rescue root (default: /mnt)
   --use-vendor-blobs  Optional fallback: write user-supplied payload/vendor-blobs/
                       instead of default 100% blob-free clean-room boot metadata
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --config)           CONFIG_PATH="$2"; shift 2 ;;
         --device)           TARGET_DEV="$2"; shift 2 ;;
+        --disk-type)        DISK_TYPE_OVERRIDE="$2"; shift 2 ;;
         --usb-root)         USB_ROOT="$2"; shift 2 ;;
         --use-vendor-blobs) BOOT_META_MODE="vendor-blobs"; shift ;;
         --dry-run)          DRY_RUN=1; shift ;;
@@ -59,6 +62,10 @@ fi
 
 printf '[1/8] Loading and validating configuration: %s\n' "$CONFIG_PATH"
 wdmch_config_load "$CONFIG_PATH"
+if [ -n "$DISK_TYPE_OVERRIDE" ]; then
+    DISK_TYPE="$DISK_TYPE_OVERRIDE"
+    wdmch_config_validate
+fi
 
 if [ -z "$TARGET_DEV" ]; then
     TARGET_DEV="$(wdmch_detect_sata_disk)"
@@ -83,8 +90,9 @@ else
     TOTAL_SECTORS="$(cat "/sys/block/${base}/size")"
 fi
 
-printf '[3/8] Computing GPT layout and SSD Over-Provisioning...\n'
-wdmch_layout_compute "$TOTAL_SECTORS"
+printf '[3/8] Detecting drive type & computing GPT layout / Over-Provisioning...\n'
+wdmch_probe_disk_type "$TARGET_DEV"
+wdmch_layout_compute "$TOTAL_SECTORS" "$DETECTED_DISK_TYPE" "$DETECTED_DISK_SOURCE"
 wdmch_layout_print_summary
 
 printf '  Distro            : %s\n' "$DISTRO"
@@ -123,11 +131,12 @@ if command -v mdadm >/dev/null 2>&1; then
     done
 fi
 
-if [ "$SSD_BLKDISCARD" = "yes" ] && command -v blkdiscard >/dev/null 2>&1 && [ -b "$TARGET_DEV" ]; then
+if [ "$LAYOUT_BLKDISCARD_EFFECTIVE" = "yes" ] && command -v blkdiscard >/dev/null 2>&1 && [ -b "$TARGET_DEV" ]; then
     printf '[4/8] Issuing blkdiscard (TRIM) across %s for clean SSD Over-Provisioning...\n' "$TARGET_DEV"
     blkdiscard -f "$TARGET_DEV" || printf 'WARN: blkdiscard not supported by this drive/controller; continuing.\n'
 else
-    printf '[4/8] Skipping blkdiscard (disabled or unavailable).\n'
+    printf '[4/8] Skipping blkdiscard (disk_type=%s, effective=%s, cfg=%s).\n' \
+        "$LAYOUT_DISK_TYPE" "$LAYOUT_BLKDISCARD_EFFECTIVE" "$SSD_BLKDISCARD"
 fi
 
 printf '[5/8] Writing GPT partition table to %s...\n' "$TARGET_DEV"
@@ -178,7 +187,7 @@ fi
 if [ "$LAYOUT_DATA_PART" -gt 0 ]; then
     DATA_PART_DEV="$(wdmch_part_path "$TARGET_DEV" "$LAYOUT_DATA_PART")"
     case "$DATA_FS" in
-        ext4)  mkfs.ext4 -F -L WDMCH_DATA "$DATA_PART_DEV" ;;
+        ext4)  mkfs.ext4 -F -m 0 -L WDMCH_DATA "$DATA_PART_DEV" ;;
         btrfs) mkfs.btrfs -f -L WDMCH_DATA "$DATA_PART_DEV" ;;
     esac
 fi

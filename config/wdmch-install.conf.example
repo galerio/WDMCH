@@ -15,42 +15,57 @@
 #   alpine324 - Minimal Alpine Linux 3.24 ARM64 (OpenRC, ultra-low footprint)
 DISTRO="debian13"
 
-# --- Disk Partitioning & SSD Over-Provisioning ---
+# --- Disk Type, Partitioning & Storage Over-Provisioning (SSD & HDD) ---
 # Partitions p1..p18 (~244 MiB) are reserved for WDMCH firmware/boot slots.
-# User partitions start at p19 (1 MiB aligned for optimal SSD wear-leveling).
+# User partitions start at p19 (1 MiB aligned — optimal for BOTH SSD
+# erase-blocks and 4K/512e Advanced Format mechanical NAS HDDs).
+
+# Target drive technology:
+#   auto - Auto-detect via Linux rotational flag (0=ssd, 1=hdd); recommended!
+#   ssd  - Force SSD profile (15% default OP, blkdiscard, weekly fstrim)
+#   hdd  - Force mechanical HDD / NAS profile (0% default OP = full capacity,
+#          skip blkdiscard/fstrim). Use this if flashing via a USB-SATA bridge
+#          that misreports rotational, or when building a raw --image for an HDD.
+DISK_TYPE="auto"
 
 # Root filesystem size in GiB (ext4, LABEL=WDMCH_ROOT). Minimum: 4 GiB.
 ROOT_SIZE_GB=20
 
 # Optional disk swap partition in GiB (LABEL=WDMCH_SWAP).
-# Set to 0 to rely exclusively on ZRAM (recommended for SSD longevity).
+# Set to 0 to rely exclusively on ZRAM (recommended for both SSD longevity
+# and keeping a mechanical NAS HDD quiet/responsive).
 SWAP_SIZE_GB=0
 
 # Data partition size in GiB (LABEL=WDMCH_DATA), or "auto" to use all remaining
-# space after reserving Over-Provisioning. Ignored if DATA_FS="none".
+# space after reserving Over-Provisioning (for ext4 data, formatted with -m 0
+# so multi-TB NAS HDDs don't lose 5% to root-reserved blocks). Ignored if DATA_FS="none".
 DATA_SIZE_GB="auto"
 
 # Data partition filesystem: ext4 | btrfs | none
 # Set to "none" to create only WDMCH_ROOT (+ optional swap) and leave the rest
-# of the SSD unpartitioned.
+# of the drive unpartitioned.
 DATA_FS="ext4"
 
 # Mount point for WDMCH_DATA inside the installed OS.
 DATA_MOUNTPOINT="/mnt/data"
 
-# Percentage of TOTAL SSD capacity to leave strictly unpartitioned as
-# Over-Provisioning (for wear-leveling, GC headroom, and bad-block sparing).
-# Recommended for used/budget SSDs: 10 to 25 (range: 0..80).
-OVERPROVISION_PCT=15
+# Percentage of TOTAL disk capacity to leave strictly unpartitioned at the tail:
+#   auto   - 15% on SSDs (wear-leveling, GC headroom, bad-block sparing),
+#             0% on mechanical HDDs (allocates 100% of multi-TB NAS capacity!)
+#   0..80  - Explicit percentage (always honored; warns if > 0 on an HDD).
+OVERPROVISION_PCT="auto"
 
 # Optional fixed Over-Provisioning reserve in GiB.
-# If > 0, this overrides OVERPROVISION_PCT.
+# If > 0, this overrides OVERPROVISION_PCT (useful e.g. to cap OP at 32 GiB
+# on a 1–2 TB SSD, or to intentionally leave fixed spare tail space).
 OVERPROVISION_GB=0
 
-# Run blkdiscard (SATA TRIM/DISCARD) on the entire SSD before partitioning.
-# STRONGLY RECOMMENDED for used SSDs so the controller actually knows the
-# unpartitioned Over-Provisioning tail is free! (yes | no)
-SSD_BLKDISCARD="yes"
+# Run blkdiscard (SATA TRIM/DISCARD) on the entire drive before partitioning.
+#   auto - "yes" on SSDs (STRONGLY RECOMMENDED for used SSDs so the controller
+#          knows the OP tail is free!), "no" on mechanical HDDs.
+#   yes  - Always attempt blkdiscard
+#   no   - Never run blkdiscard
+SSD_BLKDISCARD="auto"
 
 # --- System Identity & Network ---
 HOSTNAME="wdmch"
@@ -89,11 +104,19 @@ ZRAM_ALGO="zstd"
 CPU_GOVERNOR="schedutil"
 
 # Keep systemd journal logs strictly in RAM (volatile, max 16 MiB) and avoid
-# rsyslogd to minimize SSD write amplification. (yes | no)
+# rsyslogd (eliminates SSD write amplification AND helps NAS HDDs stay idle). (yes | no)
 JOURNALD_VOLATILE="yes"
 
-# Enable weekly fstrim.timer for SSD health. (yes | no)
-ENABLE_FSTRIM_TIMER="yes"
+# Enable weekly fstrim for SSD health. (auto | yes | no)
+#   auto - Enabled automatically on SSDs, skipped on mechanical HDDs.
+ENABLE_FSTRIM_TIMER="auto"
+
+# Optional mechanical HDD standby/spindown idle timeout in minutes (0..330).
+#   0      - Disabled (drive firmware default; SAFE for SSDs and Docker hosts)
+#   15..30 - Recommended ONLY for quiet/cool pure-NAS HDD setups without
+#            chatty containers (avoid short timeouts if Docker writes often!).
+# Ignored automatically on SSDs.
+HDD_SPINDOWN_MINUTES=0
 
 # Enable hardware watchdog daemon (RTD119x/129x watchdog). (yes | no)
 ENABLE_WATCHDOG="yes"
@@ -109,7 +132,7 @@ FILESHARING="none"
 # Install Kopia CLI backup tool (Debian: official apt repo). (yes | no)
 INSTALL_KOPIA="no"
 
-# Install smartmontools for SSD SMART health monitoring. (yes | no)
+# Install smartmontools for SSD/HDD SMART health & temperature monitoring. (yes | no)
 INSTALL_SMARTMONTOOLS="yes"
 
 # Install WireGuard userspace tools (kernel module included in 6.18). (yes | no)

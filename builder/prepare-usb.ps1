@@ -37,7 +37,17 @@ if ($vol.DriveType -ne 'Removable') {
     throw "SAFETY GUARD: Drive $DriveRoot is '$($vol.DriveType)', not a Removable USB drive. Refusing to write!"
 }
 if ($vol.FileSystem -ne 'FAT32') {
-    throw "Drive $DriveRoot is formatted as '$($vol.FileSystem)'. Please format as FAT32 (MBR, single partition) first."
+    throw "Drive $DriveRoot is formatted as '$($vol.FileSystem)'. Monarch U-Boot requires FAT32 (MBR, single primary partition #1)."
+}
+$part = Get-Partition -DriveLetter $DriveLetter -ErrorAction SilentlyContinue
+if ($null -ne $part) {
+    $usbDisk = Get-Disk -Number $part.DiskNumber -ErrorAction SilentlyContinue
+    if ($null -ne $usbDisk -and $usbDisk.PartitionStyle -ne 'MBR') {
+        throw "USB stick $DriveRoot uses '$($usbDisk.PartitionStyle)' partition style! Monarch U-Boot requires an MBR (msdos) partition table (NOT GPT or partitionless superfloppy). Convert to MBR + FAT32 first."
+    }
+    if ($part.PartitionNumber -ne 1) {
+        throw "USB stick $DriveRoot is Partition #$($part.PartitionNumber), not Partition #1! Monarch U-Boot loads rescue files from MBR Partition #1."
+    }
 }
 if (-not (Test-Path $TreePath)) {
     throw "TreePath not found: $TreePath"

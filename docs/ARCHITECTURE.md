@@ -5,7 +5,7 @@
 - **Device**: Western Digital My Cloud Home (single-bay, codename **Monarch**)
 - **SoC**: Realtek RTD1295 (4x ARM Cortex-A53 `aarch64`, ARMv8 AES/SHA/CRC32 crypto extensions)
 - **RAM**: 1 GiB DDR (~960 MiB usable with `symops/monarch-6.18`, vs ~726 MiB on legacy 4.9 BSP kernels)
-- **Storage**: 1x internal SATA III (6 Gbps) — works seamlessly with fresh/used 2.5" SATA SSDs
+- **Storage**: 1x internal SATA III (6 Gbps) — supports **both 2.5" SATA SSDs and high-capacity 3.5" mechanical SATA HDDs** (`512n` / `512e` logical sectors, up to 20 TB+ via 64-bit GPT; see [HARDWARE-REQUIREMENTS.md](HARDWARE-REQUIREMENTS.md))
 - **Network / IO**: Gigabit Ethernet (`r8169soc`, jumbo MTU up to 9200), USB 3.0 host (`dwc3`), G2227 I2C PMIC (600–1400 MHz DVFS & real 0 W power-off), SPI-NOR flash-backed RTC, PWM front LED, hardware watchdog
 
 ## Boot Chain
@@ -31,7 +31,7 @@ SPI-NOR BootROM -> BL31 -> Vendor U-Boot
        └─ FDT_A    / FDT_B      (p5 / p6)  <- rescue.sata.dtb
             └─ sataboot-rootfs.bin /init:
                  1. insmod phy-rtk-sata.ko, usb-storage.ko, uas.ko
-                 2. Poll /sys/bus/scsi/devices/{1,2}:0:0:0 until SATA links (~2s on SSD)
+                 2. Poll /sys/bus/scsi/devices/{1,2}:0:0:0 until SATA links (~1-2s on SSD, up to 25s for 3.5" HDD spin-up)
                  3. Resolve LABEL=WDMCH_ROOT (no degraded mdadm, immune to sda/sdb order)
                  4. exec switch_root /newroot /sbin/init  (Debian systemd OR Alpine OpenRC)
                  5. On any failure -> automatic Network Rescue Mode fallback (DHCP / 192.168.1.222)
@@ -50,8 +50,8 @@ Partitions `p1..p18` occupy **LBA 34 through 499,711** (exactly **244 MiB**, end
 | 7, 9..18 | Vendor slots + `CONFIG` | 202,752..499,711 | ~112 MiB | AFW, GOLD placeholders, `CONFIG` (`GUID:63` attribute) |
 | 19 | `WDMCH_ROOT` | 499,712 | `ROOT_SIZE_GB` | Target OS root filesystem (`ext4`, `LABEL=WDMCH_ROOT`) |
 | 20 *(opt)* | `WDMCH_SWAP` | aligned | `SWAP_SIZE_GB` | Optional disk swap (`0` by default; ZRAM preferred) |
-| 20/21 *(opt)* | `WDMCH_DATA` | aligned | `DATA_SIZE_GB` | Optional data volume (`ext4`/`btrfs`, `LABEL=WDMCH_DATA`) |
-| *(unallocated)* | Over-Provisioning tail | aligned | `>= OVERPROVISION` | Unpartitioned, TRIMmed SSD spare area |
+| 20/21 *(opt)* | `WDMCH_DATA` | aligned | `DATA_SIZE_GB` | Optional data volume (`ext4 -m 0`/`btrfs`, `LABEL=WDMCH_DATA`) |
+| *(unallocated)* | Over-Provisioning tail | aligned | Adaptive (`auto`) | `15%` TRIMmed spare area on **SSD**; `0%` (full NAS capacity) on **HDD** |
 
 ## PMIC Modules & Real Power-Off Note
 

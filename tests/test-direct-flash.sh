@@ -76,4 +76,28 @@ printf '%s\n' "$out2" | grep -q 'Distro            : alpine324' || fail "Alpine 
 printf '%s\n' "$out2" | grep -q '25\.'                           || fail "Expected >=25% OP in summary"
 ok "100% blob-free direct-flash --dry-run validates Alpine 3.24 + 25% Over-Provisioning"
 
+# 5. Direct-flash --dry-run for 4 TiB mechanical NAS HDD (0% OP, full capacity, no TRIM)
+out3="$(bash "${REPO_ROOT}/builder/flash-disk-direct.sh" \
+    --image "${TMP_DIR}/virtual-4t-nas.img" --image-size 4T \
+    --disk-type hdd --config "$CFG" --tree "$TREE" \
+    --ssh-keys "$KEY" --dry-run)"
+printf '%s\n' "$out3" | grep -q 'Disk type : hdd'         || fail "4T NAS dry-run did not resolve HDD profile"
+printf '%s\n' "$out3" | grep -q 'full capacity allocated' || fail "4T NAS dry-run did not allocate full capacity"
+printf '%s\n' "$out3" | grep -q 'blkdiscard=no'           || fail "4T NAS dry-run should disable blkdiscard"
+printf '%s\n' "$out3" | grep -q 'weekly fstrim=no'        || fail "4T NAS dry-run should disable fstrim"
+ok "100% blob-free direct-flash --image-size 4T --disk-type hdd allocates full NAS capacity"
+
+# 6. Direct-flash --dry-run for 4 TiB HDD with explicit OVERPROVISION_PCT=15 emits warning
+HDD_OP_CFG="${TMP_DIR}/hdd-explicit-op.conf"
+cat > "$HDD_OP_CFG" <<'EOF'
+DISK_TYPE="hdd"
+OVERPROVISION_PCT=15
+EOF
+out4="$(bash "${REPO_ROOT}/builder/flash-disk-direct.sh" \
+    --image "${TMP_DIR}/virtual-4t-warn.img" --image-size 4T \
+    --config "$HDD_OP_CFG" --tree "$TREE" \
+    --ssh-keys "$KEY" --dry-run)"
+printf '%s\n' "$out4" | grep -q 'WARN    : Mechanical HDD target' || fail "Expected explicit HDD OP warning"
+ok "Direct-flash warns cleanly when explicit OP > 0 is used on a mechanical HDD"
+
 printf '[test-direct-flash] %d tests passed.\n' "$PASS"
