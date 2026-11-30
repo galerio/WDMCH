@@ -1,0 +1,34 @@
+# Proprietary vendor firmware blobs — NEVER commit these to Git
+vendor-blobs/
+*.img
+*.bin
+*.uImage
+*.dtb
+*.7z
+
+# Build outputs and USB staging trees
+build/
+dist/
+usb-out/
+*.tar.xz
+*.tar.gz
+*.zip
+
+# User-specific configuration and credentials — NEVER commit these
+config/wdmch-install.conf
+config/wdmch-install.local.conf
+config/authorized_keys
+authorized_keys
+*.key
+*.pem
+id_rsa*
+id_ed25519*
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

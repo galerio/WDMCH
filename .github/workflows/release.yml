@@ -1,0 +1,66 @@
+name: Build & Release Open-Source USB Kit
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-usb-kit:
+    name: Build Reproducible Multi-Distro USB Kit (No Proprietary Blobs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            shellcheck fdisk curl git cpio gzip xz-utils python3 \
+            debootstrap qemu-user-static binfmt-support golang-go zip
+
+      - name: Run lint and tests before building
+        run: |
+          make lint
+          make test
+
+      - name: Fetch pinned upstream kernel 6.18.59 + build static ARM64 verona-tool
+        run: make fetch
+
+      - name: Build sataboot initrd and USB rescue installer initrd
+        run: |
+          make sataboot
+          make rescue
+
+      - name: Build minimal Debian 13 and Alpine 3.24 ARM64 rootfs tarballs
+        run: |
+          sudo bash builder/build-rootfs-debian13.sh build
+          sudo bash builder/build-rootfs-alpine.sh build
+
+      - name: Assemble open-source USB tree (strictly without vendor blobs)
+        run: bash builder/assemble-usb-tree.sh build dist /nonexistent-vendor-dir
+
+      - name: Package release archive
+        run: |
+          TAG="${GITHUB_REF_NAME:-dev}"
+          mkdir -p release-out
+          (cd dist/usb-tree && zip -r "../../release-out/wdmch-usb-kit-${TAG}.zip" .)
+          (cd release-out && sha256sum "wdmch-usb-kit-${TAG}.zip" > SHA256SUMS)
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wdmch-usb-kit
+          path: release-out/*
+
+      - name: Publish GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-out/*
+          generate_release_notes: true

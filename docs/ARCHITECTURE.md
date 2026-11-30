@@ -1,0 +1,60 @@
+# Architecture
+
+## Hardware Target
+
+- **Device**: Western Digital My Cloud Home (single-bay, codename **Monarch**)
+- **SoC**: Realtek RTD1295 (4x ARM Cortex-A53 `aarch64`, ARMv8 AES/SHA/CRC32 crypto extensions)
+- **RAM**: 1 GiB DDR (~960 MiB usable with `symops/monarch-6.18`, vs ~726 MiB on legacy 4.9 BSP kernels)
+- **Storage**: 1x internal SATA III (6 Gbps) — works seamlessly with fresh/used 2.5" SATA SSDs
+- **Network / IO**: Gigabit Ethernet (`r8169soc`, jumbo MTU up to 9200), USB 3.0 host (`dwc3`), G2227 I2C PMIC (600–1400 MHz DVFS & real 0 W power-off), SPI-NOR flash-backed RTC, PWM front LED, hardware watchdog
+
+## Boot Chain
+
+### 1. Temporary USB Rescue Boot (Installation / Recovery Only)
+
+```text
+SPI-NOR BootROM -> BL31 -> Vendor U-Boot (2015.07 / 4.2.2)
+  └─ (Reset button held OR blank SATA disk) -> boot_rescue_from_usb
+       ├─ /sata.uImage                     (Linux 6.18.59 LTS, patched raw ARM64 Image, gzip'd)
+       ├─ /rescue.sata.dtb                 (RTD1295 Monarch Device Tree)
+       └─ /rescue.root.sata.cpio.gz_pad.img (EXACTLY 4,194,304 bytes)
+            └─ Rescue shell + install-wdmch.sh (reads /mnt/wdmch-install.conf)
+```
+
+### 2. Autonomous Internal SATA Boot (Daily Operation, NO USB Stick!)
+
+```text
+SPI-NOR BootROM -> BL31 -> Vendor U-Boot
+  └─ Reads p1 (FW_TABLE) checksums on internal SATA SSD
+       ├─ KERNEL_A / KERNEL_B   (p2 / p8)  <- sata.uImage (Linux 6.18.59 LTS)
+       ├─ ROOTFS_A / ROOTFS_B   (p3 / p4)  <- sataboot-rootfs.bin (clean initrd)
+       └─ FDT_A    / FDT_B      (p5 / p6)  <- rescue.sata.dtb
+            └─ sataboot-rootfs.bin /init:
+                 1. insmod phy-rtk-sata.ko, usb-storage.ko, uas.ko
+                 2. Poll /sys/bus/scsi/devices/{1,2}:0:0:0 until SATA links (~2s on SSD)
+                 3. Resolve LABEL=WDMCH_ROOT (no degraded mdadm, immune to sda/sdb order)
+                 4. exec switch_root /newroot /sbin/init  (Debian systemd OR Alpine OpenRC)
+                 5. On any failure -> automatic Network Rescue Mode fallback (DHCP / 192.168.1.222)
+```
+
+## Internal GPT Layout
+
+Partitions `p1..p18` occupy **LBA 34 through 499,711** (exactly **244 MiB**, ending cleanly on a 1 MiB boundary). User partitions start at **LBA 499,712** (`p19`), aligned to 1 MiB (`2048` sectors):
+
+| Part | Name | Start LBA | Size | Purpose |
+|---:|---|---:|---:|---|
+| 1 | `FW_TABLE` | 34 | 2,014 sec | VERONA firmware checksum table (updated via `verona-tool`) |
+| 2, 8 | `KERNEL_A`, `KERNEL_B` | 2,048 / 210,944 | 32 MiB each | Linux 6.18.59 `sata.uImage` (both active & rescue slots) |
+| 3, 4 | `ROOTFS_A`, `ROOTFS_B` | 67,584 / 133,120 | 32 MiB each | `sataboot-rootfs.bin` initramfs |
+| 5, 6 | `FDT_A`, `FDT_B` | 198,656 / 200,704 | 1 MiB each | `rescue.sata.dtb` |
+| 7, 9..18 | Vendor slots + `CONFIG` | 202,752..499,711 | ~112 MiB | AFW, GOLD placeholders, `CONFIG` (`GUID:63` attribute) |
+| 19 | `WDMCH_ROOT` | 499,712 | `ROOT_SIZE_GB` | Target OS root filesystem (`ext4`, `LABEL=WDMCH_ROOT`) |
+| 20 *(opt)* | `WDMCH_SWAP` | aligned | `SWAP_SIZE_GB` | Optional disk swap (`0` by default; ZRAM preferred) |
+| 20/21 *(opt)* | `WDMCH_DATA` | aligned | `DATA_SIZE_GB` | Optional data volume (`ext4`/`btrfs`, `LABEL=WDMCH_DATA`) |
+| *(unallocated)* | Over-Provisioning tail | aligned | `>= OVERPROVISION` | Unpartitioned, TRIMmed SSD spare area |
+
+## PMIC Modules & Real Power-Off Note
+
+In `symops/monarch-6.18`, the four PMIC drivers (`pinctrl-single`, `i2c-rtk`, `g2227-mfd`, `g2227-regulator`) are intentionally compiled as **kernel modules** (building them in triggers an idle-loop layout regression on CPU0). Both our Debian (`systemd-modules-load`) and Alpine (`eudev` + `/etc/modules`) rootfs configurations load them automatically during boot so that:
+- `cpufreq-dt` activates all 5 WD voltage/frequency OPPs (`600–1400 MHz`), and
+- `poweroff` cuts all PMIC power rails cleanly (`0 W`).

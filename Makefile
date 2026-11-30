@@ -1,0 +1,73 @@
+# WDMCH Linux 6.18 Multi-Distro USB Installer Builder
+SHELL := /bin/bash
+
+BUILD_DIR ?= build
+DIST_DIR  ?= dist
+VENDOR_DIR ?= vendor-blobs
+CONFIG_FILE ?= config/wdmch-install.conf.example
+
+.PHONY: help lint test test-config test-layout test-safety test-direct fetch \
+        sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
+
+help:
+	@echo "WDMCH Linux 6.18 Multi-Distro Installer"
+	@echo ""
+	@echo "Validation & Tests (safe, no hardware required):"
+	@echo "  make lint            Run shellcheck on all shell scripts"
+	@echo "  make test            Run full automated test suite (config, disk layout, OP, guards)"
+	@echo ""
+	@echo "Build targets (run on Linux x86_64/arm64 host or CI):"
+	@echo "  make fetch           Download & verify pinned kernel 6.18.59 + modules + build static verona-tool"
+	@echo "  make sataboot        Build clean SATA boot initrd (sataboot-rootfs.bin)"
+	@echo "  make rescue          Build USB rescue installer initrd (rescue.root.sata.cpio.gz_pad.img)"
+	@echo "  make rootfs-debian13 Build minimal Debian 13 (Trixie) ARM64 rootfs tarball"
+	@echo "  make rootfs-alpine   Build minimal Alpine 3.24 ARM64 rootfs tarball"
+	@echo "  make build-usb       Assemble complete USB staging tree in $(DIST_DIR)/usb-tree/"
+	@echo "  make clean           Remove $(BUILD_DIR) and $(DIST_DIR)"
+
+lint:
+	@command -v shellcheck >/dev/null 2>&1 || { echo "ERROR: shellcheck not found"; exit 1; }
+	shellcheck -S warning \
+		builder/*.sh \
+		installer/*.sh \
+		installer/lib/*.sh \
+		provisioning/*.sh \
+		provisioning/debian/*.sh \
+		provisioning/alpine/*.sh \
+		tests/*.sh
+
+test: test-config test-layout test-safety test-direct
+	@echo "ALL TESTS PASSED."
+
+test-config:
+	bash tests/test-config-parser.sh
+
+test-layout:
+	bash tests/test-disk-layout.sh
+
+test-safety:
+	bash tests/test-safety-guards.sh
+
+test-direct:
+	bash tests/test-direct-flash.sh
+
+fetch:
+	bash builder/fetch-upstream.sh "$(BUILD_DIR)"
+
+sataboot: fetch
+	bash builder/build-sataboot-initrd.sh "$(BUILD_DIR)"
+
+rescue: fetch
+	bash builder/build-rescue-initrd.sh "$(BUILD_DIR)"
+
+rootfs-debian13:
+	bash builder/build-rootfs-debian13.sh "$(BUILD_DIR)"
+
+rootfs-alpine:
+	bash builder/build-rootfs-alpine.sh "$(BUILD_DIR)"
+
+build-usb: fetch sataboot rescue rootfs-debian13 rootfs-alpine
+	bash builder/assemble-usb-tree.sh "$(BUILD_DIR)" "$(DIST_DIR)" "$(VENDOR_DIR)"
+
+clean:
+	rm -rf "$(BUILD_DIR)" "$(DIST_DIR)"

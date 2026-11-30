@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    name: ShellCheck & Automated Installer Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y shellcheck fdisk
+
+      - name: Ensure no proprietary vendor blobs or secrets are tracked
+        run: |
+          forbidden="$(git ls-files | grep -E '^(vendor-blobs/|.*authorized_keys$|.*\.(img|bin|uImage|dtb|7z)$)' || true)"
+          if [ -n "$forbidden" ]; then
+            echo "ERROR: Forbidden binary/secret files tracked in Git:"
+            echo "$forbidden"
+            exit 1
+          fi
+
+      - name: Verify Unix LF line endings on shell scripts
+        run: |
+          bad="$(grep -rl $'\r' builder/*.sh installer/*.sh installer/lib/*.sh provisioning/*.sh provisioning/*/*.sh tests/*.sh || true)"
+          if [ -n "$bad" ]; then
+            echo "ERROR: CRLF line endings found in shell scripts:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Run ShellCheck
+        run: make lint
+
+      - name: Run automated test suite (config, GPT/OP math, live sfdisk, guards)
+        run: make test

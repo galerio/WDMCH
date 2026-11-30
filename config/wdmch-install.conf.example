@@ -1,0 +1,122 @@
+# =============================================================================
+# WDMCH Declarative Installation Configuration
+# =============================================================================
+# Copy this file to "wdmch-install.conf" in the root of your FAT32 USB stick.
+# Safe to edit on Windows (Notepad), macOS, or Linux (CRLF line endings are
+# handled automatically).
+#
+# Syntax: KEY=VALUE or KEY="VALUE" (no spaces around '='). Lines starting
+# with '#' are comments.
+# =============================================================================
+
+# --- Target Distribution ---
+# Supported values:
+#   debian13  - Minimal Debian 13 (Trixie) ARM64 (recommended for Docker + apps)
+#   alpine324 - Minimal Alpine Linux 3.24 ARM64 (OpenRC, ultra-low footprint)
+DISTRO="debian13"
+
+# --- Disk Partitioning & SSD Over-Provisioning ---
+# Partitions p1..p18 (~244 MiB) are reserved for WDMCH firmware/boot slots.
+# User partitions start at p19 (1 MiB aligned for optimal SSD wear-leveling).
+
+# Root filesystem size in GiB (ext4, LABEL=WDMCH_ROOT). Minimum: 4 GiB.
+ROOT_SIZE_GB=20
+
+# Optional disk swap partition in GiB (LABEL=WDMCH_SWAP).
+# Set to 0 to rely exclusively on ZRAM (recommended for SSD longevity).
+SWAP_SIZE_GB=0
+
+# Data partition size in GiB (LABEL=WDMCH_DATA), or "auto" to use all remaining
+# space after reserving Over-Provisioning. Ignored if DATA_FS="none".
+DATA_SIZE_GB="auto"
+
+# Data partition filesystem: ext4 | btrfs | none
+# Set to "none" to create only WDMCH_ROOT (+ optional swap) and leave the rest
+# of the SSD unpartitioned.
+DATA_FS="ext4"
+
+# Mount point for WDMCH_DATA inside the installed OS.
+DATA_MOUNTPOINT="/mnt/data"
+
+# Percentage of TOTAL SSD capacity to leave strictly unpartitioned as
+# Over-Provisioning (for wear-leveling, GC headroom, and bad-block sparing).
+# Recommended for used/budget SSDs: 10 to 25 (range: 0..80).
+OVERPROVISION_PCT=15
+
+# Optional fixed Over-Provisioning reserve in GiB.
+# If > 0, this overrides OVERPROVISION_PCT.
+OVERPROVISION_GB=0
+
+# Run blkdiscard (SATA TRIM/DISCARD) on the entire SSD before partitioning.
+# STRONGLY RECOMMENDED for used SSDs so the controller actually knows the
+# unpartitioned Over-Provisioning tail is free! (yes | no)
+SSD_BLKDISCARD="yes"
+
+# --- System Identity & Network ---
+HOSTNAME="wdmch"
+TIMEZONE="UTC"
+
+# Network configuration: dhcp | static
+NET_MODE="dhcp"
+STATIC_IP=""
+STATIC_GW=""
+STATIC_DNS="1.1.1.1 9.9.9.9"
+
+# --- Access & Security ---
+# Relative path on the USB stick root containing your SSH public key(s).
+SSH_KEYS_FILE="authorized_keys"
+
+# Allow SSH password login? Default "no" (public-key authentication only).
+# If "no" and SSH_KEYS_FILE is missing/empty, the installer will refuse to
+# proceed unless you explicitly set SSH_ALLOW_PASSWORD="yes".
+SSH_ALLOW_PASSWORD="no"
+
+# Optional initial root password (ONLY used if SSH_ALLOW_PASSWORD="yes").
+# Leave empty to require setting a password manually or using SSH keys.
+INITIAL_ROOT_PASSWORD=""
+
+# Enable minimal nftables host firewall (allows SSH + LAN/Docker traffic).
+ENABLE_FIREWALL="yes"
+
+# --- Hardware & Performance Tuning (Kernel 6.18 LTS) ---
+# Compressed RAM swap (strongly recommended on 1 GiB RAM + SSD).
+ENABLE_ZRAM="yes"
+ZRAM_SIZE_MB=512
+ZRAM_ALGO="zstd"
+
+# CPU frequency scaling governor (G2227 PMIC DVFS: 600..1400 MHz):
+# schedutil | ondemand | powersave | performance
+CPU_GOVERNOR="schedutil"
+
+# Keep systemd journal logs strictly in RAM (volatile, max 16 MiB) and avoid
+# rsyslogd to minimize SSD write amplification. (yes | no)
+JOURNALD_VOLATILE="yes"
+
+# Enable weekly fstrim.timer for SSD health. (yes | no)
+ENABLE_FSTRIM_TIMER="yes"
+
+# Enable hardware watchdog daemon (RTD119x/129x watchdog). (yes | no)
+ENABLE_WATCHDOG="yes"
+
+# --- Modular Software Bundles (installed automatically on first boot) ---
+# Container runtime: docker | podman | none
+CONTAINER_RUNTIME="docker"
+
+# File sharing service: none | ksmbd | samba
+# Note: ksmbd uses the Linux 6.18 in-kernel SMB3 server (~5 MiB RAM).
+FILESHARING="none"
+
+# Install Kopia CLI backup tool (Debian: official apt repo). (yes | no)
+INSTALL_KOPIA="no"
+
+# Install smartmontools for SSD SMART health monitoring. (yes | no)
+INSTALL_SMARTMONTOOLS="yes"
+
+# Install WireGuard userspace tools (kernel module included in 6.18). (yes | no)
+INSTALL_WIREGUARD="no"
+
+# Install NUT (Network UPS Tools) client for UPS monitoring. (yes | no)
+INSTALL_NUT_CLIENT="no"
+
+# Enable automatic unattended security upgrades (Debian). (yes | no)
+UNATTENDED_UPGRADES="yes"
