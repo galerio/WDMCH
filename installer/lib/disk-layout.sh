@@ -1,6 +1,7 @@
 #!/bin/sh
 # GPT Partition Layout & SSD Over-Provisioning Calculator for WDMCH (Monarch).
 # POSIX /bin/sh compatible (512-byte sectors, 64-bit integer arithmetic).
+# shellcheck disable=SC2034  # Library exports LAYOUT_* variables for callers.
 #
 # Preserves the exact vendor firmware partition offsets for p1..p18 (ending at
 # LBA 499712 = 244 MiB, which is cleanly 1 MiB / 2048-sector aligned), then

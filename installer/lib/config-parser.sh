@@ -2,6 +2,7 @@
 # Strict, CRLF-safe declarative parser and validator for wdmch-install.conf.
 # POSIX /bin/sh compatible (works in BusyBox ash, dash, and bash).
 # Never executes config files with 'source'/'.' — parses KEY=VALUE safely.
+# shellcheck disable=SC2034  # Library assigns variables consumed by callers.
 
 wdmch_config_set_defaults() {
     DISTRO="debian13"
@@ -215,6 +216,7 @@ wdmch_config_validate() {
         INSTALL_KOPIA INSTALL_SMARTMONTOOLS INSTALL_WIREGUARD \
         INSTALL_NUT_CLIENT UNATTENDED_UPGRADES
     do
+        yn_val=""
         eval "yn_val=\$$yn_var"
         if ! _wdmch_is_yesno "$yn_val"; then
             printf 'ERROR: %s must be "yes" or "no" (got "%s")\n' "$yn_var" "$yn_val" >&2
