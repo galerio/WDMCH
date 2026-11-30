@@ -100,4 +100,19 @@ out4="$(bash "${REPO_ROOT}/builder/flash-disk-direct.sh" \
 printf '%s\n' "$out4" | grep -q 'WARN    : Mechanical HDD target' || fail "Expected explicit HDD OP warning"
 ok "Direct-flash warns cleanly when explicit OP > 0 is used on a mechanical HDD"
 
+# 7. fetch-kit.sh --help and offline missing-tree hint
+fetch_help="$(bash "${REPO_ROOT}/builder/fetch-kit.sh" --help)"
+printf '%s\n' "$fetch_help" | grep -q 'GitHub Releases' || fail "fetch-kit.sh --help missing expected text"
+
+missing_err=""
+if missing_err="$(bash "${REPO_ROOT}/builder/flash-disk-direct.sh" \
+    --image "${TMP_DIR}/x.img" --image-size 64G \
+    --config "$CFG" --tree "${TMP_DIR}/nonexistent-tree" \
+    --ssh-keys "$KEY" --no-auto-fetch --dry-run 2>&1)"; then
+    fail "Should fail when --tree is missing and --no-auto-fetch is set"
+fi
+printf '%s\n' "$missing_err" | grep -q 'builder/fetch-kit.sh' || fail "Missing fetch-kit.sh hint on missing --tree"
+printf '%s\n' "$missing_err" | grep -q 'make build-usb'        || fail "Missing make build-usb hint on missing --tree"
+ok "fetch-kit.sh CLI and missing-kit beginner hints verified"
+
 printf '[test-direct-flash] %d tests passed.\n' "$PASS"

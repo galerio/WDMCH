@@ -34,6 +34,9 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 
 ## Hardware Tuning & Software Bundles
 
+> [!NOTE]
+> The OS tarball flashed during installation is intentionally minimal (base OS + SSH + networking + disk tools). All optional software bundles below (`CONTAINER_RUNTIME`, `FILESHARING`, `INSTALL_KOPIA`, `INSTALL_SMARTMONTOOLS`, `hdparm`, `nftables`, etc.) are downloaded and installed over the Internet automatically on the WDMCH's **first boot** by `firstboot-runner.sh` (see `/var/log/wdmch-firstboot.log`).
+
 | Key | Allowed Values | Default | Description |
 |---|---|---|---|
 | `ENABLE_ZRAM` | `yes`, `no` | `yes` | Enable compressed RAM swap |

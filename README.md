@@ -5,7 +5,7 @@ A reproducible, config-driven **USB installer, direct PC disk flasher, and OS bu
 Designed for reviving **diskless or repurposed WDMCH units** — whether as a **silent 2.5" SATA SSD micro-server** or as a **high-capacity 3.5" mechanical HDD NAS** (reusing the stock drive or installing a 2 TB – 20 TB+ NAS HDD) — booting **directly from the internal SATA drive** (no permanent USB stick required) on a modern **Linux 6.18 LTS** kernel.
 
 > [!NOTE]
-> **Project Status**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, and CI test suite (sparse disk images + `sfdisk` + `verona-tool` verification) are implemented. End-to-end flashing validation on dedicated test hardware is tracked before cutting `v1.0.0`.
+> **Project Status (`v0.1.0-alpha.1` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE`) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
 
 ---
 
@@ -28,6 +28,20 @@ This project combines the modern **`symops/monarch-6.18` (Linux 6.18.59 LTS)** k
   - **Debian 13 ("Trixie") minimal ARM64** *(recommended default — full security support through 2028, LTS through 2030, native `glibc`/Docker/Kopia/systemd)*
   - **Alpine Linux 3.24 ARM64** *(ultra-lightweight OpenRC option for single-purpose appliances or pure `ksmbd` NAS / Docker micro-nodes)*
 - **Hardware features enabled on 6.18 LTS**: 600–1400 MHz DVFS via G2227 PMIC, real 0 W hardware power-off, ARMv8 AES Crypto Extensions, cgroups v2, `BPF_JIT`, WireGuard, `ksmbd` in-kernel SMB3, ZRAM (`zstd`).
+
+---
+
+## How It Works & When Internet Is Required
+
+This Git repository is intentionally tiny (**~200 KB**) because it stores **only scripts, configuration templates, tests, and pinned SHA-256 checksums** — zero binary blobs, kernel images, or OS tarballs are tracked in Git.
+
+Instead, the process works in **3 clear stages**:
+
+| Stage | What Happens | Internet Needed? | Notes |
+|---|---|---|---|
+| **1. Obtain OS Kit** (`dist/usb-tree/`) | Downloads & SHA-256 verifies the prebuilt `wdmch-usb-kit-*.zip` (Linux 6.18.59 kernel, modules, initrds, `verona-tool`, clean-boot metadata, and minimal Debian 13 + Alpine 3.24 ARM64 rootfs tarballs) | **Yes (once)** | **Automatic!** Running `flash-disk-direct.*` or `prepare-usb.*` downloads and verifies the kit into `dist/usb-tree/` on first run (or run `make fetch-kit` / `make build-usb` on Linux/WSL2). |
+| **2. Flash USB Stick or SATA Disk** | Writes `p1..p18` + `WDMCH_ROOT`/`WDMCH_DATA` and extracts the local rootfs `.tar.xz` onto the drive | **No** *(offline OS/kernel)* | Extracts directly from `dist/usb-tree/` or the USB stick. *(Exception: on a Linux/WSL2 PC in Workflow A, the first run may compile host `verona-tool` via Go if not cached yet.)* |
+| **3. First Boot on WDMCH** | `wdmch-firstboot` (`firstboot-runner.sh`) installs optional software bundles from `wdmch-install.conf` (Docker/Podman, `ksmbd`/Samba, Kopia, `smartmontools`, `nftables`, `hdparm`, etc.) | **Yes (on the WDMCH)** | Keeps the OS kit compact and up-to-date. If the WDMCH is offline at first boot, base Linux + SSH still start normally and provisioning retries automatically on future boots. |
 
 ---
 
@@ -65,7 +79,8 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │   ├── sources.lock.env             # Pinned upstream versions & SHA-256 checksums
 │   └── wdmch-install.conf.example   # Declarative install configuration template (SSD & HDD)
 ├── builder/                         # Host-side tools (Linux/CI + Windows PowerShell)
-│   ├── fetch-upstream.sh            # Downloads pinned 6.18.59 kernel/modules + builds static verona-tool
+│   ├── fetch-kit.sh                 # Auto-downloads & SHA-256 verifies prebuilt kit from GitHub Releases
+│   ├── fetch-upstream.sh            # (Advanced) Downloads pinned 6.18.59 kernel/modules + builds static verona-tool
 │   ├── gen-clean-fwtable.py         # Clean-room VERONA FW_TABLE (p1) generator (zero proprietary blobs!)
 │   ├── build-clean-boot-parts.sh    # Generates clean-room FW_TABLE + p18 CONFIG FAT32 (bootConfig)
 │   ├── build-sataboot-initrd.sh     # Builds clean SATA boot initrd (LABEL=WDMCH_ROOT + 25s HDD spin-up + rescue)
@@ -98,57 +113,57 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 
 ## Two Installation Workflows
 
-Choose whichever method is most convenient — **both use the exact same `wdmch-install.conf` and produce an autonomous SATA-booting SSD or NAS HDD**:
+Choose whichever method is most convenient — **both use the exact same `wdmch-install.conf`, automatically download & verify the prebuilt OS kit from GitHub Releases on first run, and produce an autonomous SATA-booting SSD or NAS HDD**.
 
 ### Workflow A — Direct PC-to-Disk Flashing *(Fastest — No USB Stick Needed!)*
 
 Attach your SATA SSD (USB-to-SATA cable) or 3.5" mechanical HDD (**12 V-powered** USB-to-SATA dock or internal SATA port) to a Linux or Windows PC, flash it directly, install it into the WDMCH, and power on:
 
-- **Linux**:
-  ```bash
-  sudo bash builder/flash-disk-direct.sh --device /dev/sdX --config config/wdmch-install.conf --ssh-keys ~/.ssh/id_ed25519.pub --dry-run
-  sudo bash builder/flash-disk-direct.sh --device /dev/sdX --config config/wdmch-install.conf --ssh-keys ~/.ssh/id_ed25519.pub
-  # Tip: if a USB-SATA bridge misreports SSD vs HDD, add --disk-type ssd or --disk-type hdd
-  ```
-- **Windows (PowerShell as Administrator + WSL2)**:
-  ```powershell
-  .\builder\flash-disk-direct.ps1 -ListDisks
-  .\builder\flash-disk-direct.ps1 -DiskNumber 2 -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub" -DryRun
-  .\builder\flash-disk-direct.ps1 -DiskNumber 2 -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
-  # Tip: MediaType (SSD/HDD) is auto-forwarded; override with -DiskType hdd or -DiskType ssd if needed
-  ```
+1. **Create & edit your configuration** *(once)*:
+   - Linux: `cp config/wdmch-install.conf.example config/wdmch-install.conf`
+   - Windows: `Copy-Item .\config\wdmch-install.conf.example .\config\wdmch-install.conf`
+   - Edit `config/wdmch-install.conf` (choose `DISTRO`, `CONTAINER_RUNTIME`, `FILESHARING`, etc.).
+2. **Dry-run, then flash** *(automatically downloads & verifies `dist/usb-tree/` on first run!)*:
+   - **Linux**:
+     ```bash
+     sudo bash builder/flash-disk-direct.sh --device /dev/sdX --ssh-keys ~/.ssh/id_ed25519.pub --dry-run
+     sudo bash builder/flash-disk-direct.sh --device /dev/sdX --ssh-keys ~/.ssh/id_ed25519.pub
+     # Tip: if a USB-SATA bridge misreports SSD vs HDD, add --disk-type ssd or --disk-type hdd
+     ```
+   - **Windows (PowerShell as Administrator + WSL2)**:
+     ```powershell
+     .\builder\flash-disk-direct.ps1 -ListDisks
+     .\builder\flash-disk-direct.ps1 -DiskNumber 2 -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub" -DryRun
+     .\builder\flash-disk-direct.ps1 -DiskNumber 2 -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
+     # Tip: MediaType (SSD/HDD) is auto-forwarded; override with -DiskType hdd or -DiskType ssd if needed
+     ```
+3. **Install the drive into the WDMCH** with Ethernet connected and power on — wait ~2–5 minutes (needs Internet on first boot to install Docker/Samba/extras), then SSH in: `ssh root@<wdmch-ip>`.
 
-See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full details (including `--image` raw disk image generation up to multi-TB).
+See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full details (including `--image` raw disk image generation up to multi-TB, `--no-auto-fetch`, and WSL2 setup).
 
 ### Workflow B — FAT32 USB Stick Installer *(No SATA Adapter Needed)*
 
-1. **Build or download the self-contained open-source USB kit** *(no proprietary WD blobs required!)*:
-   - **Option A (GitHub Releases)**: Download the latest `wdmch-usb-kit-*.zip` from Releases.
-   - **Option B (Build locally on Linux)**:
-     ```bash
-     make build-usb
-     ```
-
-2. **Configure your installation**:
-   Copy `config/wdmch-install.conf.example` to `wdmch-install.conf` on the FAT32 USB stick root, add your SSH public key to `authorized_keys`, and customize:
+1. **Create & edit your configuration**:
+   Copy `config/wdmch-install.conf.example` to `config/wdmch-install.conf` and customize:
    - `DISTRO` (`debian13` or `alpine324`)
    - `DISK_TYPE` (`auto`, `ssd`, or `hdd`), `ROOT_SIZE_GB`, `SWAP_SIZE_GB`, `DATA_SIZE_GB`, `OVERPROVISION_PCT` (`auto` = 15% on SSD / 0% on HDD), `SSD_BLKDISCARD` (`auto`), `HDD_SPINDOWN_MINUTES`
    - `CONTAINER_RUNTIME` (`docker`, `podman`, or `none`), `FILESHARING` (`none`, `ksmbd`, or `samba`), `INSTALL_KOPIA`, etc.
 
-3. **Prepare the MBR + FAT32 USB stick**:
-   - Linux: `sudo bash builder/prepare-usb.sh --device /dev/sdX --tree dist/usb-tree`
-   - Windows: `.\builder\prepare-usb.ps1 -DriveLetter E -TreePath .\dist\usb-tree`
+2. **Prepare the MBR + FAT32 USB stick** *(automatically downloads & verifies `dist/usb-tree/` from GitHub Releases on first run!)*:
+   - **Linux**: `sudo bash builder/prepare-usb.sh --device /dev/sdX` (then copy `config/wdmch-install.conf` and your `authorized_keys` to the stick root)
+   - **Windows**: `.\builder\prepare-usb.ps1 -DriveLetter E -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"`
+   *(Optional advanced build from scratch on Linux/WSL2 instead of downloading the release kit: run `make build-usb` first.)*
 
-4. **Install onto the WDMCH**:
+3. **Install onto the WDMCH**:
    - Insert your SATA SSD or mechanical HDD into the WDMCH and plug the FAT32 USB stick into the rear USB port.
    - Hold the recessed **Reset** button while powering on (or just power on with a blank drive).
-   - Connect to the rescue shell over the network and run:
+   - Connect to the rescue shell over the network (`telnet <ip>`) and run:
      ```sh
      install-wdmch.sh --dry-run    # Inspect detected SSD/HDD type, partition layout & OP first!
      install-wdmch.sh              # Confirm and install to internal SATA drive
      reboot -f
      ```
-   - Remove the USB stick: the WDMCH boots directly from the internal SATA drive and completes first-boot provisioning automatically.
+   - Remove the USB stick: the WDMCH boots directly from the internal SATA drive and completes first-boot provisioning automatically over Internet.
 
 ---
 

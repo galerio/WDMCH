@@ -1,15 +1,19 @@
-<#
+﻿<#
 .SYNOPSIS
     Prepare and verify a FAT32 WDMCH USB installer stick from Windows PowerShell.
 
 .DESCRIPTION
-    Copies the assembled WDMCH USB tree onto an already FAT32-formatted removable
-    USB drive, optionally injects locally extracted WD vendor firmware blobs and
-    your SSH authorized_keys, verifies exact 4,194,304-byte rescue initrd size,
-    and validates SHA256SUMS.
+    Copies the assembled WDMCH USB tree onto an already FAT32-formatted (MBR,
+    Partition #1) removable USB drive. If dist\usb-tree does not exist locally,
+    the prebuilt open-source kit is automatically downloaded and SHA-256
+    verified from GitHub Releases (pass -NoAutoFetch to disable).
+
+    Optionally injects locally extracted WD vendor firmware blobs and your SSH
+    authorized_keys, verifies exact 4,194,304-byte rescue initrd size, and
+    validates SHA256SUMS.
 
 .EXAMPLE
-    .\builder\prepare-usb.ps1 -DriveLetter E -TreePath .\dist\usb-tree -VendorBlobsPath .\vendor-blobs -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
+    .\builder\prepare-usb.ps1 -DriveLetter E -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
 #>
 [CmdletBinding()]
 param(
@@ -17,8 +21,10 @@ param(
     [ValidatePattern('^[A-Za-z]$')]
     [string]$DriveLetter,
 
-    [Parameter(Mandatory = $true)]
-    [string]$TreePath,
+    [string]$TreePath = ".\dist\usb-tree",
+    [string]$KitTag = "",
+    [string]$GitHubRepo = "galerio/WDMCH",
+    [switch]$NoAutoFetch,
 
     [string]$VendorBlobsPath = "",
     [string]$ConfigPath = "",
@@ -26,6 +32,92 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Ensure-WdmchKit([string]$TargetTree, [string]$Tag, [string]$Repo, [switch]$SkipFetch) {
+    $uImage = Join-Path $TargetTree "sata.uImage"
+    $sums   = Join-Path $TargetTree "SHA256SUMS"
+    if ((Test-Path $uImage) -and (Test-Path $sums)) {
+        return
+    }
+    $isDefault = ($TargetTree -eq ".\dist\usb-tree" -or $TargetTree -eq "dist\usb-tree" -or $TargetTree.EndsWith("\dist\usb-tree"))
+    if ($SkipFetch -or -not $isDefault) {
+        throw "Kit directory not found or incomplete: $TargetTree`nRun without -NoAutoFetch to auto-download from GitHub Releases, or extract wdmch-usb-kit-*.zip into $TargetTree."
+    }
+
+    Write-Host "[0/4] Local kit not found in $TargetTree — auto-downloading from GitHub Releases ($Repo)..." -ForegroundColor Cyan
+    $apiUrl = if ($Tag -ne "") {
+        "https://api.github.com/repos/$Repo/releases/tags/$Tag"
+    } else {
+        "https://api.github.com/repos/$Repo/releases?per_page=10"
+    }
+    try {
+        $resp = Invoke-RestMethod -Uri $apiUrl -Headers @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "WDMCH-Fetcher" }
+    } catch {
+        throw "Could not query GitHub Releases ($apiUrl): $($_.Exception.Message)`nCheck your Internet connection or download wdmch-usb-kit-*.zip manually into $TargetTree."
+    }
+
+    $releases = if ($resp -is [System.Array]) { $resp } else { @($resp) }
+    $chosen = $null; $zipAsset = $null; $sumsAsset = $null
+    foreach ($rel in $releases) {
+        if ($rel.draft) { continue }
+        $za = $rel.assets | Where-Object { $_.name -like "wdmch-usb-kit-*.zip" } | Select-Object -First 1
+        if ($null -ne $za) {
+            $chosen = $rel
+            $zipAsset = $za
+            $sumsAsset = $rel.assets | Where-Object { $_.name -eq "SHA256SUMS" } | Select-Object -First 1
+            break
+        }
+    }
+    if ($null -eq $zipAsset) {
+        throw "No published WDMCH release with wdmch-usb-kit-*.zip found on $Repo.`nIf you are running before the first release, build the kit in WSL2/Linux with: make build-usb"
+    }
+
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("wdmch-kit-" + [System.Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    try {
+        $zipPath = Join-Path $tmpDir $zipAsset.name
+        Write-Host "      Downloading $($zipAsset.name) (release $($chosen.tag_name))..."
+        Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zipPath -UseBasicParsing
+
+        if ($null -ne $sumsAsset) {
+            $sumsPath = Join-Path $tmpDir "SHA256SUMS"
+            Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath -UseBasicParsing
+            $sumMatch = (Get-Content $sumsPath | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+$([regex]::Escape($zipAsset.name))$" } | Select-Object -First 1)
+            if ($sumMatch -match '^([0-9a-fA-F]{64})\s+') {
+                $expectedZip = $Matches[1].ToLower()
+                $actualZip = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
+                if ($actualZip -ne $expectedZip) {
+                    throw "SHA-256 mismatch for $($zipAsset.name): expected $expectedZip, got $actualZip"
+                }
+                Write-Host "      Release archive SHA-256 verified OK."
+            }
+        }
+
+        $stageDir = Join-Path $tmpDir "extracted"
+        Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
+        $rescueImg = Get-Item (Join-Path $stageDir "rescue.root.sata.cpio.gz_pad.img") -ErrorAction Stop
+        if ($rescueImg.Length -ne 4194304) {
+            throw "Extracted rescue.root.sata.cpio.gz_pad.img is $($rescueImg.Length) bytes (expected exact 4194304)!"
+        }
+        foreach ($line in (Get-Content (Join-Path $stageDir "SHA256SUMS"))) {
+            if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') {
+                $exp = $Matches[1].ToLower()
+                $fp  = Join-Path $stageDir ($Matches[2].Trim() -replace '/', '\')
+                $act = (Get-FileHash -Algorithm SHA256 -Path $fp).Hash.ToLower()
+                if ($act -ne $exp) { throw "Inner SHA-256 mismatch for $($Matches[2])" }
+            }
+        }
+
+        $parentDir = Split-Path -Parent $TargetTree
+        if (-not [string]::IsNullOrWhiteSpace($parentDir)) { New-Item -ItemType Directory -Force -Path $parentDir | Out-Null }
+        if (Test-Path $TargetTree) { Remove-Item -Recurse -Force $TargetTree }
+        Move-Item -Path $stageDir -Destination $TargetTree
+        Write-Host "      Verified WDMCH kit ($($chosen.tag_name)) ready at $TargetTree" -ForegroundColor Green
+    } finally {
+        if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue }
+    }
+}
+
 $DriveRoot = "${DriveLetter}:\"
 
 if (-not (Test-Path $DriveRoot)) {
@@ -49,6 +141,7 @@ if ($null -ne $part) {
         throw "USB stick $DriveRoot is Partition #$($part.PartitionNumber), not Partition #1! Monarch U-Boot loads rescue files from MBR Partition #1."
     }
 }
+Ensure-WdmchKit -TargetTree $TreePath -Tag $KitTag -Repo $GitHubRepo -SkipFetch:$NoAutoFetch
 if (-not (Test-Path $TreePath)) {
     throw "TreePath not found: $TreePath"
 }

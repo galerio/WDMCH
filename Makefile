@@ -7,7 +7,7 @@ VENDOR_DIR ?= vendor-blobs
 CONFIG_FILE ?= config/wdmch-install.conf.example
 
 .PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot \
-        fetch clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
+        fetch fetch-kit clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
 
 help:
 	@echo "WDMCH Linux 6.18 Multi-Distro Installer"
@@ -16,7 +16,10 @@ help:
 	@echo "  make lint            Run shellcheck on all shell scripts"
 	@echo "  make test            Run full automated test suite (config, disk layout, OP, guards)"
 	@echo ""
-	@echo "Build targets (run on Linux x86_64/arm64 host or CI):"
+	@echo "Quick-start (download prebuilt kit from GitHub Releases):"
+	@echo "  make fetch-kit       Download & SHA-256 verify prebuilt kit into $(DIST_DIR)/usb-tree/"
+	@echo ""
+	@echo "Build targets from scratch (run on Linux x86_64/arm64 host or CI):"
 	@echo "  make fetch           Download & verify pinned kernel 6.18.59 + modules + build static verona-tool"
 	@echo "  make sataboot        Build clean SATA boot initrd (sataboot-rootfs.bin)"
 	@echo "  make rescue          Build USB rescue installer initrd (rescue.root.sata.cpio.gz_pad.img)"
@@ -56,6 +59,9 @@ test-clean-boot:
 
 fetch:
 	bash builder/fetch-upstream.sh "$(BUILD_DIR)"
+
+fetch-kit:
+	bash builder/fetch-kit.sh --dest "$(DIST_DIR)/usb-tree"
 
 clean-boot:
 	bash builder/build-clean-boot-parts.sh "$(BUILD_DIR)"

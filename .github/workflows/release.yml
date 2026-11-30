@@ -22,7 +22,21 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y \
             shellcheck fdisk dosfstools mtools curl git cpio gzip xz-utils python3 \
-            debootstrap qemu-user-static binfmt-support golang-go zip
+            debootstrap debian-archive-keyring gpgv qemu-user-static binfmt-support golang-go zip
+
+      - name: Ensure QEMU binfmt and Debian 13 (Trixie) archive keyring are ready
+        run: |
+          set -euo pipefail
+          sudo systemctl restart systemd-binfmt 2>/dev/null || sudo update-binfmts --enable qemu-aarch64 2>/dev/null || true
+          curl -fsSL https://deb.debian.org/debian/dists/trixie/InRelease -o /tmp/trixie.InRelease
+          if ! gpgv --keyring /usr/share/keyrings/debian-archive-keyring.gpg /tmp/trixie.InRelease >/dev/null 2>&1; then
+            echo "Updating debian-archive-keyring for Debian 13 (trixie)..."
+            deb_name="$(curl -fsSL https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/ | python3 -c 'import re, sys; names = sorted(set(re.findall(r"debian-archive-keyring_[0-9][^\"<>\s]*_all\.deb", sys.stdin.read()))); print(names[-1])')"
+            curl -fsSL "https://deb.debian.org/debian/pool/main/d/debian-archive-keyring/${deb_name}" -o /tmp/dak.deb
+            sudo dpkg -i /tmp/dak.deb
+            gpgv --keyring /usr/share/keyrings/debian-archive-keyring.gpg /tmp/trixie.InRelease
+          fi
+          rm -f /tmp/trixie.InRelease /tmp/dak.deb
 
       - name: Run lint and tests before building
         run: |
@@ -46,7 +60,9 @@ jobs:
           sudo bash builder/build-rootfs-alpine.sh build
 
       - name: Assemble open-source USB tree (strictly without vendor blobs)
-        run: bash builder/assemble-usb-tree.sh build dist /nonexistent-vendor-dir
+        run: |
+          bash builder/assemble-usb-tree.sh build dist /nonexistent-vendor-dir
+          ls -lh dist/usb-tree/ dist/usb-tree/payload/ dist/usb-tree/payload/rootfs/
 
       - name: Package release archive
         run: |
@@ -65,5 +81,21 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: release-out/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          body: |
+            > [!WARNING]
+            > **Alpha / Pre-release notice**: Releases tagged with `-alpha` / `-beta` / `-rc` are CI-verified builds (**ShellCheck**, GPT/`sfdisk` layout checks, live `verona-tool` clean-room `FW_TABLE` verification, and reproducible rootfs assembly), **pending end-to-end testing on physical WD My Cloud Home (Monarch) hardware**. Always run `--dry-run` before writing to a disk.
+
+            ### Contents of `wdmch-usb-kit-${{ github.ref_name }}.zip`
+            - **Linux 6.18.59 LTS** (`sata.uImage`, `rescue.sata.dtb`, `modules.tar.xz`) from `symops/monarch-6.18`
+            - **100% blob-free clean-room boot metadata** (`FW_TABLE` + `CONFIG` FAT32 + open-source GOLD rescue slots)
+            - **`sataboot-rootfs.bin`** (mounts `LABEL=WDMCH_ROOT`, 25 s HDD spin-up window, automatic network rescue fallback)
+            - **`rescue.root.sata.cpio.gz_pad.img`** (4,194,304-byte USB rescue installer)
+            - **Static ARM64 `verona-tool`** (`symops/verona-tool` `v1.0`)
+            - **Minimal ARM64 rootfs tarballs**: **Debian 13 (Trixie)** & **Alpine Linux 3.24**
+            - **Adaptive SSD/HDD provisioning scripts** (first-boot modular setup over Internet)
+
+            ### Quick Usage
+            Running `builder/flash-disk-direct.sh` (or `.ps1`) or `builder/prepare-usb.sh` (or `.ps1`) automatically downloads and SHA-256 verifies this kit into `dist/usb-tree/` on first run. See [README.md](README.md) and [docs/HARDWARE-REQUIREMENTS.md](docs/HARDWARE-REQUIREMENTS.md).
+          files: release-out/*

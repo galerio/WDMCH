@@ -22,12 +22,25 @@ mkdir -p "$ROOTFS_DIR"
 
 INCLUDE_PKGS="systemd,systemd-sysv,udev,kmod,openssh-server,ca-certificates,curl,gnupg,iproute2,iputils-ping,chrony,e2fsprogs,dosfstools,btrfs-progs,zram-tools,util-linux,locales,apt-transport-https"
 
+DEBOOTSTRAP_SCRIPT=""
+if [ ! -e "/usr/share/debootstrap/scripts/${DEBIAN_SUITE}" ] && [ -e "/usr/share/debootstrap/scripts/sid" ]; then
+    DEBOOTSTRAP_SCRIPT="/usr/share/debootstrap/scripts/sid"
+fi
+
 printf '[debian13] Running debootstrap (%s / %s)...\n' "$DEBIAN_SUITE" "$DEBIAN_ARCH"
-debootstrap \
-    --arch="$DEBIAN_ARCH" \
-    --variant=minbase \
-    --include="$INCLUDE_PKGS" \
-    "$DEBIAN_SUITE" "$ROOTFS_DIR" "$DEBIAN_MIRROR"
+if [ -n "$DEBOOTSTRAP_SCRIPT" ]; then
+    debootstrap \
+        --arch="$DEBIAN_ARCH" \
+        --variant=minbase \
+        --include="$INCLUDE_PKGS" \
+        "$DEBIAN_SUITE" "$ROOTFS_DIR" "$DEBIAN_MIRROR" "$DEBOOTSTRAP_SCRIPT"
+else
+    debootstrap \
+        --arch="$DEBIAN_ARCH" \
+        --variant=minbase \
+        --include="$INCLUDE_PKGS" \
+        "$DEBIAN_SUITE" "$ROOTFS_DIR" "$DEBIAN_MIRROR"
+fi
 
 # Configure clean APT sources (main + security + updates, no recommends bloat)
 cat > "${ROOTFS_DIR}/etc/apt/sources.list" <<EOF
@@ -68,6 +81,7 @@ EOF
 ln -sf /etc/systemd/system/wdmch-ssh-keygen.service \
     "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/wdmch-ssh-keygen.service"
 
+rm -f "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
 printf '[debian13] Packing %s ...\n' "$OUT_TAR"
 tar --numeric-owner -C "$ROOTFS_DIR" -cJf "$OUT_TAR" .
 printf '[debian13] Built %s (%s)\n' "$OUT_TAR" "$(du -h "$OUT_TAR" | awk '{print $1}')"

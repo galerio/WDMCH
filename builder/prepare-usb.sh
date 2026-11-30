@@ -3,27 +3,42 @@
 # (or format a removable USB stick as MBR + single FAT32 partition).
 set -euo pipefail
 
-TREE=""
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+
+TREE="${REPO_ROOT}/dist/usb-tree"
+TREE_EXPLICIT=0
+KIT_TAG=""
+NO_AUTO_FETCH=0
 DEVICE=""
 MOUNT_DIR=""
 
 usage() {
     cat <<EOF
 Usage:
-  $(basename "$0") --mount /mnt/usb --tree dist/usb-tree      (copy & verify onto existing FAT32 stick)
-  $(basename "$0") --device /dev/sdX --tree dist/usb-tree     (DESTRUCTIVE: MBR+FAT32 format, copy & verify)
+  $(basename "$0") --mount /mnt/usb [--tree dist/usb-tree]    (copy & verify onto existing FAT32 stick)
+  $(basename "$0") --device /dev/sdX [--tree dist/usb-tree]   (DESTRUCTIVE: MBR+FAT32 format, copy & verify)
   $(basename "$0") --verify /mnt/usb                          (read-only verification of prepared stick)
+
+Options:
+  --tree DIR         Assembled USB kit directory (default: dist/usb-tree; auto-downloaded
+                     from GitHub Releases if missing)
+  --kit-tag TAG      Download a specific GitHub release tag (e.g. v0.1.0-alpha.1)
+  --no-auto-fetch    Do not auto-download the kit if missing
+  -h, --help         Show this help
 EOF
 }
 
 VERIFY_DIR=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --tree)   TREE="$2"; shift 2 ;;
-        --device) DEVICE="$2"; shift 2 ;;
-        --mount)  MOUNT_DIR="$2"; shift 2 ;;
-        --verify) VERIFY_DIR="$2"; shift 2 ;;
-        -h|--help) usage; exit 0 ;;
+        --tree)          TREE="$2"; TREE_EXPLICIT=1; shift 2 ;;
+        --kit-tag)       KIT_TAG="$2"; shift 2 ;;
+        --no-auto-fetch) NO_AUTO_FETCH=1; shift ;;
+        --device)        DEVICE="$2"; shift 2 ;;
+        --mount)         MOUNT_DIR="$2"; shift 2 ;;
+        --verify)        VERIFY_DIR="$2"; shift 2 ;;
+        -h|--help)       usage; exit 0 ;;
         *) printf 'ERROR: Unknown option: %s\n' "$1" >&2; usage >&2; exit 1 ;;
     esac
 done
@@ -56,7 +71,20 @@ if [ -n "$VERIFY_DIR" ]; then
     exit 0
 fi
 
-[ -d "$TREE" ] || { printf 'ERROR: Missing --tree directory: %s\n' "$TREE" >&2; exit 1; }
+if [ ! -s "${TREE}/sata.uImage" ]; then
+    if [ "$NO_AUTO_FETCH" -eq 0 ] && { [ "$TREE_EXPLICIT" -eq 0 ] || [ "$TREE" = "dist/usb-tree" ] || [ "$TREE" = "${REPO_ROOT}/dist/usb-tree" ]; }; then
+        printf '[prepare-usb] Local kit not found in %s — auto-downloading from GitHub Releases...\n' "$TREE"
+        fetch_args=(--dest "$TREE")
+        [ -n "$KIT_TAG" ] && fetch_args+=(--tag "$KIT_TAG")
+        bash "${SCRIPT_DIR}/fetch-kit.sh" "${fetch_args[@]}"
+    else
+        printf 'ERROR: Missing WDMCH USB kit directory: %s\n' "$TREE" >&2
+        printf '       Fix by running one of:\n' >&2
+        printf '         1. bash builder/fetch-kit.sh              (download prebuilt kit from GitHub Releases)\n' >&2
+        printf '         2. make build-usb                         (build kit locally from pinned upstream sources)\n' >&2
+        exit 1
+    fi
+fi
 
 if [ -n "$DEVICE" ]; then
     base="$(basename "$DEVICE")"

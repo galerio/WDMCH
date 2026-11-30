@@ -12,35 +12,36 @@ Both tools read the exact same `wdmch-install.conf` (including adaptive SSD/HDD 
 ## Option A — Linux Host (`builder/flash-disk-direct.sh`)
 
 ### Prerequisites
-- Linux PC (`x86_64` or `arm64`) with `sfdisk`, `mkfs.ext4`, `tar`, `xz`, `openssl` (optional `btrfs-progs`, `blkdiscard`)
+- Linux PC (`x86_64` or `arm64`) with `sfdisk`, `mkfs.ext4`, `tar`, `xz`, `openssl`, `curl`, `unzip`, `python3` (optional `btrfs-progs`, `blkdiscard`)
 - Go (`golang-go`) to compile the host-native pure-Go `verona-tool` automatically (or an already compiled `build/verona-tool-host`)
-- The assembled USB kit (`dist/usb-tree/`) — **zero proprietary WD blobs required** by default (see [BLOB-FREE-BOOT.md](BLOB-FREE-BOOT.md); `--vendor-blobs` is optional fallback only)
+- Internet access on first run to auto-download and SHA-256 verify the prebuilt OS kit into `dist/usb-tree/` from GitHub Releases (or pre-populate `dist/usb-tree/` locally via `make build-usb` and pass `--no-auto-fetch`). **Zero proprietary WD blobs required** by default (see [BLOB-FREE-BOOT.md](BLOB-FREE-BOOT.md)).
 
 ### Steps
 
-1. Connect the blank/used SATA SSD or 3.5" HDD to your Linux PC and identify its device path:
+1. Create your installation config (once):
+   ```bash
+   cp config/wdmch-install.conf.example config/wdmch-install.conf
+   ```
+   Edit `config/wdmch-install.conf` if desired (default: Debian 13 + Docker + adaptive SSD/HDD OP).
+2. Connect the blank/used SATA SSD or 3.5" HDD to your Linux PC and identify its device path:
    ```bash
    lsblk -o NAME,SIZE,ROTA,MODEL,TRAN
    ```
    *(Check `ROTA`: `0` = SSD, `1` = mechanical HDD. If your USB-SATA bridge misreports `ROTA`, add `--disk-type ssd` or `--disk-type hdd` below.)*
-2. Run a **dry run** first (writes nothing; verifies config, detected SSD/HDD type, Over-Provisioning math, 512-byte logical sector check, and host disk guards):
+3. Run a **dry run** first (writes nothing to the disk; auto-downloads `dist/usb-tree/` if missing, then verifies config, detected SSD/HDD type, Over-Provisioning math, 512-byte logical sector check, and host disk guards):
    ```bash
    sudo bash builder/flash-disk-direct.sh \
        --device /dev/sdX \
-       --config config/wdmch-install.conf \
-       --tree dist/usb-tree \
        --ssh-keys ~/.ssh/id_ed25519.pub \
        --dry-run
    ```
-3. Flash the drive:
+4. Flash the drive:
    ```bash
    sudo bash builder/flash-disk-direct.sh \
        --device /dev/sdX \
-       --config config/wdmch-install.conf \
-       --tree dist/usb-tree \
        --ssh-keys ~/.ssh/id_ed25519.pub
    ```
-4. Safely disconnect the drive, install it into your WD My Cloud Home, connect Ethernet & power — it boots directly into Linux 6.18 LTS from SATA!
+5. Safely disconnect the drive, install it into your WD My Cloud Home, connect Ethernet (Internet required on first boot for Docker/bundle packages) & power — it boots directly into Linux 6.18 LTS from SATA!
 
 ### Bonus: Creating a Ready-to-Flash Raw `.img` File
 
@@ -92,25 +93,25 @@ Our PowerShell wrapper automates everything safely:
 
 ### Steps (Run PowerShell as Administrator)
 
-1. Connect the SATA SSD (or 12 V-powered 3.5" HDD dock) via USB-to-SATA and list candidate non-system disks:
+1. Create your installation config (once):
+   ```powershell
+   Copy-Item .\config\wdmch-install.conf.example .\config\wdmch-install.conf
+   ```
+2. Connect the SATA SSD (or 12 V-powered 3.5" HDD dock) via USB-to-SATA and list candidate non-system disks:
    ```powershell
    .\builder\flash-disk-direct.ps1 -ListDisks
    ```
-2. Run a **dry run** first (e.g. for Disk `2`; optionally add `-DiskType hdd` or `-DiskType ssd` if `MediaType` shows `Unspecified`):
+3. Run a **dry run** first (e.g. for Disk `2`; auto-downloads & verifies `dist\usb-tree` on first run; optionally add `-DiskType hdd` or `-DiskType ssd` if `MediaType` shows `Unspecified`):
    ```powershell
    .\builder\flash-disk-direct.ps1 `
        -DiskNumber 2 `
-       -ConfigPath .\config\wdmch-install.conf `
-       -TreePath .\dist\usb-tree `
        -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub" `
        -DryRun
    ```
-3. Flash the drive (remove `-DryRun`):
+4. Flash the drive (remove `-DryRun`):
    ```powershell
    .\builder\flash-disk-direct.ps1 `
        -DiskNumber 2 `
-       -ConfigPath .\config\wdmch-install.conf `
-       -TreePath .\dist\usb-tree `
        -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
    ```
-4. Unplug the USB-to-SATA adapter, install the drive inside your WD My Cloud Home, and power on!
+5. Unplug the USB-to-SATA adapter, install the drive inside your WD My Cloud Home, connect Ethernet (Internet required on first boot for Docker/bundle packages) and power on!

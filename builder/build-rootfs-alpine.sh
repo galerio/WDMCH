@@ -35,6 +35,10 @@ ${ALPINE_MIRROR}/v${ALPINE_BRANCH}/community
 EOF
 
 cp /etc/resolv.conf "${ROOTFS_DIR}/etc/resolv.conf"
+if [ "$(uname -m)" != "aarch64" ] && [ -x /usr/bin/qemu-aarch64-static ]; then
+    mkdir -p "${ROOTFS_DIR}/usr/bin"
+    cp /usr/bin/qemu-aarch64-static "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
+fi
 
 chroot "$ROOTFS_DIR" /bin/sh -c '
     set -eu
@@ -69,6 +73,7 @@ chroot "$ROOTFS_DIR" /bin/sh -c '
 '
 
 : > "${ROOTFS_DIR}/etc/resolv.conf"
+rm -f "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
 touch "${ROOTFS_DIR}/etc/modules"
 
 printf '[alpine324] Packing %s ...\n' "$OUT_TAR"

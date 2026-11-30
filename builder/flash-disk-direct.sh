@@ -21,7 +21,11 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 . "${REPO_ROOT}/installer/lib/safety-checks.sh"
 
 CONFIG_PATH="${REPO_ROOT}/config/wdmch-install.conf"
+CONFIG_EXPLICIT=0
 TREE_DIR="${REPO_ROOT}/dist/usb-tree"
+TREE_EXPLICIT=0
+KIT_TAG=""
+NO_AUTO_FETCH=0
 VENDOR_DIR=""
 SSH_KEYS_OVERRIDE=""
 TARGET_DEV=""
@@ -41,8 +45,9 @@ boot slots onto a SATA SSD or mechanical NAS HDD attached to this PC (no USB
 rescue boot needed!).
 
 Default mode is 100% BLOB-FREE (clean-room FW_TABLE + FAT32 CONFIG p18; zero
-proprietary WD binaries required). Pass --vendor-blobs DIR only if you want to
-use legacy user-supplied WD firmware blobs instead.
+proprietary WD binaries required). If dist/usb-tree is missing, the prebuilt
+open-source kit is downloaded and SHA-256 verified automatically from GitHub
+Releases (pass --no-auto-fetch to stay strictly offline).
 
 Target (choose ONE):
   --device /dev/sdX        Physical disk attached to this PC (USB-SATA or SATA)
@@ -51,7 +56,9 @@ Target (choose ONE):
 
 Inputs:
   --config FILE            Path to wdmch-install.conf (default: config/wdmch-install.conf)
-  --tree DIR               Assembled USB kit directory (default: dist/usb-tree)
+  --tree DIR               Assembled kit directory (default: dist/usb-tree; auto-fetched if missing)
+  --kit-tag TAG            Download a specific GitHub release tag (e.g. v0.1.0-alpha.1)
+  --no-auto-fetch          Do not auto-download the kit if missing
   --disk-type TYPE         Override drive profile: auto | ssd | hdd
   --vendor-blobs DIR       OPTIONAL fallback: legacy WD blobs dir (fwtable1.bin, 7,9..18.img)
   --ssh-keys FILE          Override SSH authorized_keys file path
@@ -68,8 +75,10 @@ while [ $# -gt 0 ]; do
         --device)         TARGET_DEV="$2"; shift 2 ;;
         --image)          IMAGE_PATH="$2"; shift 2 ;;
         --image-size)     IMAGE_SIZE="$2"; shift 2 ;;
-        --config)         CONFIG_PATH="$2"; shift 2 ;;
-        --tree)           TREE_DIR="$2"; shift 2 ;;
+        --config)         CONFIG_PATH="$2"; CONFIG_EXPLICIT=1; shift 2 ;;
+        --tree)           TREE_DIR="$2"; TREE_EXPLICIT=1; shift 2 ;;
+        --kit-tag)        KIT_TAG="$2"; shift 2 ;;
+        --no-auto-fetch)  NO_AUTO_FETCH=1; shift ;;
         --disk-type)      DISK_TYPE_OVERRIDE="$2"; shift 2 ;;
         --disk-type-hint) DISK_TYPE_HINT="$2"; shift 2 ;;
         --vendor-blobs)   VENDOR_DIR="$2"; shift 2 ;;
@@ -203,11 +212,29 @@ set_root_password_offline() {
     chmod 0640 "${target_mnt}/etc/shadow"
 }
 
+if [ ! -f "$CONFIG_PATH" ] && [ "$CONFIG_EXPLICIT" -eq 0 ]; then
+    printf 'ERROR: Configuration file not found: %s\n' "$CONFIG_PATH" >&2
+    printf '       First copy the template and customize it:\n' >&2
+    printf '         cp config/wdmch-install.conf.example config/wdmch-install.conf\n' >&2
+    printf '       (or pass --config config/wdmch-install.conf.example to use the defaults)\n' >&2
+    exit 1
+fi
+
 printf '[1/8] Loading configuration: %s\n' "$CONFIG_PATH"
 wdmch_config_load "$CONFIG_PATH"
 if [ -n "$DISK_TYPE_OVERRIDE" ]; then
     DISK_TYPE="$DISK_TYPE_OVERRIDE"
     wdmch_config_validate
+fi
+
+# Auto-download prebuilt WDMCH kit from GitHub Releases when using default dist/usb-tree
+if [ ! -s "${TREE_DIR}/sata.uImage" ]; then
+    if [ "$NO_AUTO_FETCH" -eq 0 ] && { [ "$TREE_EXPLICIT" -eq 0 ] || [ "$TREE_DIR" = "dist/usb-tree" ] || [ "$TREE_DIR" = "${REPO_ROOT}/dist/usb-tree" ]; }; then
+        printf '[1/8] Prebuilt kit not found in %s — auto-downloading from GitHub Releases...\n' "$TREE_DIR"
+        fetch_args=(--dest "$TREE_DIR")
+        [ -n "$KIT_TAG" ] && fetch_args+=(--tag "$KIT_TAG")
+        bash "${SCRIPT_DIR}/fetch-kit.sh" "${fetch_args[@]}"
+    fi
 fi
 
 BOOT_META_MODE="clean-room"
@@ -258,7 +285,12 @@ if [ "$BOOT_META_MODE" = "vendor-blobs" ]; then
         fi
     done
 fi
-[ "$missing" -eq 0 ] || exit 1
+if [ "$missing" -ne 0 ]; then
+    printf '\nHint: Populate %s by running either:\n' "$TREE_DIR" >&2
+    printf '  1. bash builder/fetch-kit.sh     (auto-download verified prebuilt kit from GitHub Releases)\n' >&2
+    printf '  2. make build-usb                (build kit locally from pinned upstream sources)\n' >&2
+    exit 1
+fi
 
 if [ "$SSH_ALLOW_PASSWORD" = "no" ] && { [ -z "$SSH_KEYS_PATH" ] || [ ! -s "$SSH_KEYS_PATH" ]; }; then
     printf 'ERROR: SSH_ALLOW_PASSWORD="no" but no SSH public keys file found (pass --ssh-keys FILE).\n' >&2
