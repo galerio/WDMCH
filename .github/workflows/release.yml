@@ -83,7 +83,6 @@ jobs:
 
   build-gui:
     name: Build Desktop GUI (${{ matrix.os }})
-    needs: build-usb-kit
     strategy:
       fail-fast: false
       matrix:
@@ -114,6 +113,14 @@ jobs:
           npm run lint
           npm test
 
+      - name: Sync GUI package version with release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: gui
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          node -e "const fs=require('fs'); for (const f of ['package.json','package-lock.json']) { const d=JSON.parse(fs.readFileSync(f,'utf8')); d.version='${TAG_VER}'; if (d.packages && d.packages['']) d.packages[''].version='${TAG_VER}'; fs.writeFileSync(f, JSON.stringify(d,null,2)+'\n'); }"
+
       - name: Package Desktop GUI installer
         working-directory: gui
         env:
@@ -124,6 +131,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gui-${{ matrix.os }}
+          if-no-files-found: error
           path: |
             gui/dist/*.exe
             gui/dist/*.AppImage
@@ -142,11 +150,18 @@ jobs:
           path: all-artifacts
 
       - name: Collect release files & generate GUI checksums
+        shell: bash
         run: |
           mkdir -p release-final
           cp all-artifacts/wdmch-usb-kit/* release-final/
           find all-artifacts/gui-* -maxdepth 2 -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.tar.gz' -o -name '*.dmg' \) -exec cp -v {} release-final/ \;
-          (cd release-final && sha256sum *.zip *.exe *.AppImage *.tar.gz *.dmg 2>/dev/null > SHA256SUMS || sha256sum * > SHA256SUMS)
+          rm -f release-final/SHA256SUMS
+          (
+            cd release-final
+            shopt -s nullglob
+            sha256sum *.zip *.exe *.AppImage *.tar.gz *.dmg > SHA256SUMS
+            cat SHA256SUMS
+          )
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

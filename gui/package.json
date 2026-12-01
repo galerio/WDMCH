@@ -1,7 +1,7 @@
 {
   "name": "wdmch-installer",
   "productName": "WDMCH Installer",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.2",
   "description": "Cross-platform GUI installer for WD My Cloud Home (RTD1295 Monarch) running Linux 6.18 LTS",
   "main": "main.js",
   "author": {
@@ -19,9 +19,9 @@
     "test": "node --test test/*.test.mjs",
     "check-locales": "node scripts/check-locales.mjs",
     "lint": "node scripts/check-locales.mjs && node --check main.js && node --check preload.js && node --check src/core/config-engine.js && node --check src/core/disk-layout.js && node --check src/core/disk-detector.js && node --check src/core/i18n.js && node --check src/core/kit-manager.js && node --check src/core/executor.js && node --check src/renderer/app.js",
-    "dist:win": "electron-builder --win",
-    "dist:linux": "electron-builder --linux",
-    "dist:mac": "electron-builder --mac"
+    "dist:win": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
   },
   "dependencies": {
     "adm-zip": "^0.5.16"
@@ -92,12 +92,15 @@
           ]
         }
       ],
-      "icon": "assets/icon.png",
-      "artifactName": "WDMCH-Installer-${version}-win-${arch}-${target}.${ext}"
+      "icon": "assets/icon.ico"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "WDMCH-Installer-${version}-win-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "WDMCH-Installer-${version}-win-${arch}-portable.${ext}"
     },
     "linux": {
       "target": [
