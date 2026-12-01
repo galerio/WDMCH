@@ -12,6 +12,9 @@ KIT_TAG=""
 NO_AUTO_FETCH=0
 DEVICE=""
 MOUNT_DIR=""
+CONFIG_PATH=""
+SSH_KEYS_PATH=""
+ASSUME_YES=0
 
 usage() {
     cat <<EOF
@@ -25,6 +28,9 @@ Options:
                      from GitHub Releases if missing)
   --kit-tag TAG      Download a specific GitHub release tag (e.g. v0.1.0-alpha.1)
   --no-auto-fetch    Do not auto-download the kit if missing
+  --config FILE      Copy custom wdmch-install.conf onto the USB stick root
+  --ssh-keys FILE    Copy SSH public key(s) to authorized_keys on the USB stick root
+  --yes              Skip interactive confirmation prompt when formatting --device
   -h, --help         Show this help
 EOF
 }
@@ -37,6 +43,9 @@ while [ $# -gt 0 ]; do
         --no-auto-fetch) NO_AUTO_FETCH=1; shift ;;
         --device)        DEVICE="$2"; shift 2 ;;
         --mount)         MOUNT_DIR="$2"; shift 2 ;;
+        --config)        CONFIG_PATH="$2"; shift 2 ;;
+        --ssh-keys)      SSH_KEYS_PATH="$2"; shift 2 ;;
+        --yes)           ASSUME_YES=1; shift ;;
         --verify)        VERIFY_DIR="$2"; shift 2 ;;
         -h|--help)       usage; exit 0 ;;
         *) printf 'ERROR: Unknown option: %s\n' "$1" >&2; usage >&2; exit 1 ;;
@@ -87,29 +96,64 @@ if [ ! -s "${TREE}/sata.uImage" ]; then
 fi
 
 if [ -n "$DEVICE" ]; then
-    base="$(basename "$DEVICE")"
+    if [ ! -b "$DEVICE" ]; then
+        printf 'ERROR: %s is not a block device\n' "$DEVICE" >&2
+        exit 1
+    fi
+    real_dev="$(readlink -f "$DEVICE")"
+    base="$(basename "$real_dev")"
+    if [ -f "/sys/class/block/${base}/partition" ]; then
+        printf 'ERROR: %s is a partition; specify the whole USB disk (e.g. /dev/sdb)\n' "$DEVICE" >&2
+        exit 1
+    fi
+    if command -v lsblk >/dev/null 2>&1 && command -v findmnt >/dev/null 2>&1; then
+        for mp in / /boot /boot/efi /home /var; do
+            src="$(findmnt -n -o SOURCE "$mp" 2>/dev/null || true)"
+            [ -n "$src" ] || continue
+            pk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n 1 || true)"
+            if [ -n "$pk" ] && [ "/dev/${pk}" = "$real_dev" ]; then
+                printf 'SAFETY GUARD: Refusing to format %s — it hosts system mount %s\n' "$real_dev" "$mp" >&2
+                exit 1
+            fi
+        done
+    fi
     rem="$(cat "/sys/block/${base}/removable" 2>/dev/null || echo 0)"
     if [ "$rem" != "1" ]; then
         printf 'ERROR: Refusing to format non-removable device %s\n' "$DEVICE" >&2
         exit 1
     fi
-    printf 'WARNING: Formatting removable USB drive %s as MBR + FAT32 (WDMCH_USB).\n' "$DEVICE"
-    printf 'Type YES to continue: '
-    IFS= read -r ans
-    [ "$ans" = "YES" ] || exit 1
+    if [ "$ASSUME_YES" -ne 1 ]; then
+        printf 'WARNING: Formatting removable USB drive %s as MBR + FAT32 (WDMCH_USB).\n' "$DEVICE"
+        printf 'Type YES to continue: '
+        IFS= read -r ans
+        [ "$ans" = "YES" ] || exit 1
+    fi
 
-    umount "${DEVICE}"?* 2>/dev/null || true
-    printf 'label: dos\n,,c,*\n' | sfdisk --wipe always "$DEVICE"
-    partprobe "$DEVICE" || true
+    umount "${real_dev}"?* 2>/dev/null || true
+    printf 'label: dos\n,,c,*\n' | sfdisk --wipe always "$real_dev"
+    partprobe "$real_dev" || true
     sleep 2
-    mkfs.vfat -F 32 -n WDMCH_USB "${DEVICE}1"
+    part1="$real_dev"
+    case "$real_dev" in
+        *[0-9]) part1="${real_dev}p1" ;;
+        *)      part1="${real_dev}1" ;;
+    esac
+    mkfs.vfat -F 32 -n WDMCH_USB "$part1"
     MOUNT_DIR="$(mktemp -d)"
     trap 'sync; umount "$MOUNT_DIR" 2>/dev/null || true; rmdir "$MOUNT_DIR" 2>/dev/null || true' EXIT
-    mount "${DEVICE}1" "$MOUNT_DIR"
+    mount "$part1" "$MOUNT_DIR"
 fi
 
 [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ] || { printf 'ERROR: Specify --mount or --device\n' >&2; exit 1; }
 
 cp -r "${TREE}/." "${MOUNT_DIR}/"
+if [ -n "$CONFIG_PATH" ]; then
+    [ -f "$CONFIG_PATH" ] || { printf 'ERROR: Config file not found: %s\n' "$CONFIG_PATH" >&2; exit 1; }
+    cp -f "$CONFIG_PATH" "${MOUNT_DIR}/wdmch-install.conf"
+fi
+if [ -n "$SSH_KEYS_PATH" ]; then
+    [ -s "$SSH_KEYS_PATH" ] || { printf 'ERROR: SSH public keys file missing or empty: %s\n' "$SSH_KEYS_PATH" >&2; exit 1; }
+    tr -d '\r' < "$SSH_KEYS_PATH" > "${MOUNT_DIR}/authorized_keys"
+fi
 sync
 verify_stick "$MOUNT_DIR"

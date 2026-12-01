@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <title>WDMCH Installer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="../../assets/icon.png" alt="WDMCH" class="brand-icon" />
+        <div>
+          <div class="brand-title" data-i18n="app.title">WDMCH Installer</div>
+          <div class="brand-sub" data-i18n="app.subtitle">Linux 6.18 LTS for WD My Cloud Home (Monarch)</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="lang-picker" title="Language">
+          <span class="sr-only" data-i18n="app.language">Language</span>
+          <select id="lang-select" aria-label="Language"></select>
+        </label>
+        <button id="btn-translations" class="btn btn-ghost btn-sm" type="button" data-i18n="app.translationsBtn">Translations</button>
+        <button id="btn-theme" class="btn btn-ghost btn-sm" type="button" aria-label="Toggle theme">☀️</button>
+        <button id="btn-credits" class="btn btn-ghost btn-sm" type="button" data-i18n="app.creditsBtn">Credits</button>
+      </div>
+    </header>
+
+    <!-- Stepper -->
+    <nav class="stepper" aria-label="Installation steps">
+      <button class="step-pill active" data-step="1" type="button" data-i18n="steps.method">1. Method</button>
+      <div class="step-line"></div>
+      <button class="step-pill" data-step="2" type="button" disabled data-i18n="steps.device">2. Device</button>
+      <div class="step-line"></div>
+      <button class="step-pill" data-step="3" type="button" disabled data-i18n="steps.configure">3. Configure</button>
+      <div class="step-line"></div>
+      <button class="step-pill" data-step="4" type="button" disabled data-i18n="steps.install">4. Verify &amp; Install</button>
+    </nav>
+
+    <!-- Main Scrollable Viewport (scrollbar anchored to outer edge) -->
+    <main class="main-content">
+      <div class="content-container">
+        <!-- STEP 1: Method Selection -->
+        <section id="step-1" class="step-panel active">
+          <div class="panel-header">
+            <h1 data-i18n="step1.heading">Choose how to install Linux on your WD My Cloud Home</h1>
+            <p class="muted" data-i18n="step1.subheading"></p>
+          </div>
+
+          <div class="method-grid">
+            <div id="card-method-usb" class="choice-card selectable" tabindex="0" role="button" aria-pressed="false">
+              <div class="choice-card-top">
+                <div class="method-icon">🔌</div>
+                <span class="badge badge-info" data-i18n="step1.usb.badge">No SATA adapter needed</span>
+              </div>
+              <h2 data-i18n="step1.usb.title">USB Installer Stick</h2>
+              <p class="simple-desc" data-i18n="step1.usb.simple"></p>
+              <details class="expert-box">
+                <summary data-i18n="step1.usb.expertToggle">Expert details</summary>
+                <ul>
+                  <li data-i18n="step1.usb.expert1"></li>
+                  <li data-i18n="step1.usb.expert2"></li>
+                  <li data-i18n="step1.usb.expert3"></li>
+                </ul>
+              </details>
+            </div>
+
+            <div id="card-method-direct" class="choice-card selectable" tabindex="0" role="button" aria-pressed="false">
+              <div class="choice-card-top">
+                <div class="method-icon">💾</div>
+                <span class="badge badge-accent" data-i18n="step1.direct.badge">Fastest · Direct flash</span>
+              </div>
+              <h2 data-i18n="step1.direct.title">Direct Disk Formatting (SSD / HDD)</h2>
+              <p class="simple-desc" data-i18n="step1.direct.simple"></p>
+              <details class="expert-box">
+                <summary data-i18n="step1.direct.expertToggle">Expert details</summary>
+                <ul>
+                  <li data-i18n="step1.direct.expert1"></li>
+                  <li data-i18n="step1.direct.expert2"></li>
+                  <li data-i18n="step1.direct.expert3"></li>
+                </ul>
+              </details>
+            </div>
+          </div>
+
+          <div class="kit-bar">
+            <div class="kit-info-col">
+              <div class="kit-header-row">
+                <div class="kit-title" data-i18n="step1.kitBar.title">OS &amp; Kernel Kit (Linux 6.18.59 LTS)</div>
+                <span id="kit-optional-badge" class="badge badge-accent" data-i18n="step1.kitBar.optionalBadge">Automatic · Optional</span>
+                <div class="tooltip-anchor">
+                  <button id="btn-kit-info" class="icon-help-btn" type="button" aria-expanded="false" aria-describedby="kit-tooltip-card" title="What is the OS Kit?">?</button>
+                  <div id="kit-tooltip-card" class="tooltip-popover hidden" role="tooltip">
+                    <div class="tooltip-title" data-i18n="step1.kitBar.tooltipTitle"></div>
+                    <p data-i18n="step1.kitBar.tooltipAuto"></p>
+                    <p data-i18n="step1.kitBar.tooltipWhat"></p>
+                    <p data-i18n="step1.kitBar.tooltipHow"></p>
+                    <p class="muted" data-i18n="step1.kitBar.tooltipReqs"></p>
+                  </div>
+                </div>
+              </div>
+              <div id="kit-status-text" class="muted small"></div>
+              <div id="kit-error-text" class="small danger-text hidden"></div>
+            </div>
+            <div class="kit-actions">
+              <button id="btn-reset-kit" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="step1.kitBar.resetAuto">Use Automatic Download</button>
+              <button id="btn-browse-kit" class="btn btn-secondary btn-sm" type="button" data-i18n="step1.kitBar.browse">Use Local Folder (Optional)…</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 2: Device Detection -->
+        <section id="step-2" class="step-panel">
+          <div class="panel-header row-between">
+            <div class="panel-header-text">
+              <h1 id="step2-heading"></h1>
+              <p id="step2-subheading" class="muted"></p>
+            </div>
+            <div class="scan-controls">
+              <span id="scan-indicator" class="scan-pill">
+                <span class="pulse-dot"></span>
+                <span id="scan-indicator-text"></span>
+              </span>
+              <button id="btn-refresh-disks" class="btn btn-secondary btn-sm" type="button" data-i18n="step2.refresh">Refresh Drives</button>
+            </div>
+          </div>
+
+          <div id="platform-notice-box" class="banner banner-warn hidden"></div>
+
+          <div class="info-card">
+            <div class="info-card-title" data-i18n="step2.compat.title">Drive Compatibility Quick Guide</div>
+            <p class="small" data-i18n="step2.compat.simpleSector"></p>
+            <p class="small muted" data-i18n="step2.compat.simpleHdd"></p>
+            <details class="expert-box inline">
+              <summary data-i18n="step1.direct.expertToggle">Expert details</summary>
+              <p class="small muted" data-i18n="step2.compat.expertSector"></p>
+            </details>
+          </div>
+
+          <div id="device-list" class="device-list"></div>
+
+          <div id="usb-action-card" class="subcard hidden">
+            <div class="subcard-title" data-i18n="step2.usbWriteModeTitle">USB Stick Action</div>
+            <div id="usb-format-required-note" class="banner banner-info small hidden"></div>
+            <div id="usb-action-radios" class="radio-row">
+              <label class="radio-pill">
+                <input type="radio" name="usb-write-mode" value="keep" />
+                <span data-i18n="step2.usbKeepFat32">Keep existing FAT32 and update installer files</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="usb-write-mode" value="format" checked />
+                <span data-i18n="step2.usbFormatFat32">Clean format as MBR + FAT32 (recommended)</span>
+              </label>
+            </div>
+          </div>
+
+          <details id="protected-disks-box" class="protected-box">
+            <summary id="protected-disks-summary"></summary>
+            <div id="protected-disks-list" class="protected-list"></div>
+          </details>
+        </section>
+
+        <!-- STEP 3: Configuration -->
+        <section id="step-3" class="step-panel">
+          <div class="panel-header row-between">
+            <div class="panel-header-text">
+              <h1 data-i18n="step3.heading">Configure System &amp; Storage</h1>
+              <p class="muted" data-i18n="step3.subheading"></p>
+            </div>
+            <div class="toolbar-btns">
+              <button id="btn-reset-defaults" class="btn btn-ghost btn-sm" type="button" data-i18n="step3.resetDefaults">Reset to Recommended</button>
+              <button id="btn-import-conf" class="btn btn-secondary btn-sm" type="button" data-i18n="step3.importConf">Import .conf</button>
+              <button id="btn-export-conf" class="btn btn-secondary btn-sm" type="button" data-i18n="step3.exportConf">Export .conf</button>
+            </div>
+          </div>
+
+          <div id="validation-banner" class="validation-stack hidden"></div>
+
+          <div class="config-sections">
+            <!-- 1. OS -->
+            <div class="section-card">
+              <h3 data-i18n="step3.distro.title">1. Operating System</h3>
+              <div class="distro-grid">
+                <label class="mini-card">
+                  <input type="radio" name="cfg-distro" value="debian13" checked />
+                  <div class="mini-card-body">
+                    <div class="row-between">
+                      <strong data-i18n="step3.distro.debianTitle">Debian 13 "Trixie" ARM64</strong>
+                      <span class="badge badge-accent" data-i18n="step3.distro.debianTag">Recommended</span>
+                    </div>
+                    <p class="small muted" data-i18n="step3.distro.debianDesc"></p>
+                  </div>
+                </label>
+                <label class="mini-card">
+                  <input type="radio" name="cfg-distro" value="alpine324" />
+                  <div class="mini-card-body">
+                    <div class="row-between">
+                      <strong data-i18n="step3.distro.alpineTitle">Alpine Linux 3.24 ARM64</strong>
+                      <span class="badge badge-info" data-i18n="step3.distro.alpineTag">Ultra-light</span>
+                    </div>
+                    <p class="small muted" data-i18n="step3.distro.alpineDesc"></p>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- 2. Storage & Partitioning -->
+            <div class="section-card">
+              <div class="row-between wrap-gap">
+                <h3 data-i18n="step3.storage.title">2. Drive Profile &amp; Partition Layout</h3>
+                <div class="segmented">
+                  <button id="btn-storage-auto" type="button" class="seg-btn active" data-i18n="step3.storage.modeRecommended">Recommended</button>
+                  <button id="btn-storage-manual" type="button" class="seg-btn" data-i18n="step3.storage.modeManual">Customize</button>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="cfg-disk-type" data-i18n="step3.storage.diskType">Drive Type</label>
+                  <select id="cfg-disk-type">
+                    <option value="auto" data-i18n="step3.storage.diskTypeAuto">Auto-detect (Recommended)</option>
+                    <option value="ssd" data-i18n="step3.storage.diskTypeSsd">SSD (15% OP + TRIM)</option>
+                    <option value="hdd" data-i18n="step3.storage.diskTypeHdd">Mechanical HDD (0% OP)</option>
+                  </select>
+                  <div class="field-hint" data-i18n="step3.storage.diskTypeHint"></div>
+                </div>
+
+                <div id="preview-size-field" class="field hidden">
+                  <label for="cfg-preview-size" data-i18n="step3.storage.previewSize">Preview target WDMCH disk size</label>
+                  <select id="cfg-preview-size">
+                    <option value="32">32 GiB</option>
+                    <option value="64">64 GiB</option>
+                    <option value="128" selected>128 GiB</option>
+                    <option value="256">256 GiB</option>
+                    <option value="512">512 GiB</option>
+                    <option value="1024">1 TiB (1024 GiB)</option>
+                    <option value="2048">2 TiB</option>
+                    <option value="4096">4 TiB</option>
+                    <option value="8192">8 TiB</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Interactive Partition Stacked Bar -->
+              <div class="partition-viz">
+                <div id="partition-bar-step3" class="partition-bar"></div>
+                <div id="partition-legend-step3" class="partition-legend"></div>
+              </div>
+
+              <div id="storage-manual-fields" class="storage-manual-stack hidden">
+                <div class="field-group-label" data-i18n="step3.storage.groupSystem">System &amp; Swap</div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="cfg-root-gb" data-i18n="step3.storage.rootSize">System Partition (WDMCH_ROOT)</label>
+                    <div class="slider-pair">
+                      <input id="cfg-root-slider" type="range" min="4" max="128" value="20" />
+                      <input id="cfg-root-gb" type="number" min="4" max="2048" value="20" class="num-input" />
+                      <span class="unit">GiB</span>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="cfg-swap-gb" data-i18n="step3.storage.swapSize">Disk Swap Partition (WDMCH_SWAP)</label>
+                    <div class="slider-pair">
+                      <input id="cfg-swap-slider" type="range" min="0" max="16" value="0" />
+                      <input id="cfg-swap-gb" type="number" min="0" max="32" value="0" class="num-input" />
+                      <span class="unit">GiB</span>
+                    </div>
+                    <div class="field-hint" data-i18n="step3.storage.swapHint"></div>
+                  </div>
+                </div>
+
+                <div class="field-group-label" data-i18n="step3.storage.groupDataOp">User Data &amp; Over-Provisioning</div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="cfg-data-fs" data-i18n="step3.storage.dataFs">Data Filesystem</label>
+                    <select id="cfg-data-fs">
+                      <option value="ext4">ext4 (Recommended)</option>
+                      <option value="btrfs">btrfs</option>
+                      <option value="none">none</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="cfg-data-mountpoint" data-i18n="step3.storage.dataMountpoint">Data Mountpoint</label>
+                    <input id="cfg-data-mountpoint" type="text" value="/mnt/data" />
+                  </div>
+
+                  <div class="field">
+                    <label for="cfg-data-mode" data-i18n="step3.storage.dataSize">Data Partition Size</label>
+                    <div class="inline-pair">
+                      <select id="cfg-data-mode">
+                        <option value="auto" data-i18n="step3.storage.dataAuto">Use all remaining space</option>
+                        <option value="manual" data-i18n="step3.storage.dataManual">Fixed size (GiB)</option>
+                      </select>
+                      <input id="cfg-data-gb" type="number" min="1" value="50" class="num-input hidden" />
+                      <span id="cfg-data-unit" class="unit hidden">GiB</span>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="cfg-op-mode" data-i18n="step3.storage.opModeLabel">SSD Over-Provisioning</label>
+                    <div class="inline-pair">
+                      <select id="cfg-op-mode">
+                        <option value="auto" data-i18n="step3.storage.opAuto">Auto (15% SSD / 0% HDD)</option>
+                        <option value="pct" data-i18n="step3.storage.opManualPct">Custom percentage (%)</option>
+                        <option value="gb" data-i18n="step3.storage.opManualGb">Fixed reserve (GiB)</option>
+                      </select>
+                      <input id="cfg-op-value" type="number" min="0" max="80" value="15" class="num-input hidden" />
+                      <span id="cfg-op-unit" class="unit hidden">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. SSH & Security -->
+            <div class="section-card">
+              <h3 data-i18n="step3.access.title">3. SSH Access &amp; Security</h3>
+              <div class="field">
+                <div class="row-between wrap-gap">
+                  <label for="cfg-ssh-keys" data-i18n="step3.access.pasteKeyLabel">SSH Public Key (authorized_keys)</label>
+                  <div class="toolbar-btns">
+                    <select id="ssh-detected-select" class="hidden"></select>
+                    <button id="btn-browse-ssh" type="button" class="btn btn-secondary btn-sm" data-i18n="step3.access.browseKey">Browse Public Key…</button>
+                  </div>
+                </div>
+                <textarea id="cfg-ssh-keys" rows="3" spellcheck="false"></textarea>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label class="checkbox-row">
+                    <input id="cfg-ssh-allow-pwd" type="checkbox" />
+                    <span data-i18n="step3.access.allowPassword">Allow SSH password login</span>
+                  </label>
+                  <div class="field-hint" data-i18n="step3.access.allowPasswordHint"></div>
+                </div>
+                <div class="field">
+                  <label class="checkbox-row">
+                    <input id="cfg-firewall" type="checkbox" checked />
+                    <span data-i18n="step3.access.firewall">Enable minimal nftables firewall</span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="pwd-fields" class="form-grid-2 hidden">
+                <div class="field">
+                  <label for="cfg-root-pwd" data-i18n="step3.access.rootPassword">Initial Root Password</label>
+                  <input id="cfg-root-pwd" type="password" autocomplete="new-password" />
+                </div>
+                <div class="field">
+                  <label for="cfg-root-pwd2" data-i18n="step3.access.rootPasswordConfirm">Confirm Root Password</label>
+                  <input id="cfg-root-pwd2" type="password" autocomplete="new-password" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Hostname & Network -->
+            <div class="section-card">
+              <h3 data-i18n="step3.network.title">4. Hostname &amp; Network</h3>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="cfg-hostname" data-i18n="step3.network.hostname">Hostname</label>
+                  <input id="cfg-hostname" type="text" value="wdmch" />
+                </div>
+                <div class="field">
+                  <label for="cfg-timezone" data-i18n="step3.network.timezone">Timezone (IANA)</label>
+                  <input id="cfg-timezone" type="text" value="UTC" />
+                </div>
+                <div class="field">
+                  <label for="cfg-net-mode" data-i18n="step3.network.netMode">IP Mode</label>
+                  <select id="cfg-net-mode">
+                    <option value="dhcp" data-i18n="step3.network.dhcp">DHCP (Automatic)</option>
+                    <option value="static" data-i18n="step3.network.static">Static IPv4</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="static-net-fields" class="form-grid-3 hidden">
+                <div class="field">
+                  <label for="cfg-static-ip" data-i18n="step3.network.staticIp">IP / CIDR</label>
+                  <input id="cfg-static-ip" type="text" placeholder="192.168.1.210/24" />
+                </div>
+                <div class="field">
+                  <label for="cfg-static-gw" data-i18n="step3.network.staticGw">Gateway</label>
+                  <input id="cfg-static-gw" type="text" placeholder="192.168.1.1" />
+                </div>
+                <div class="field">
+                  <label for="cfg-static-dns" data-i18n="step3.network.staticDns">DNS Servers</label>
+                  <input id="cfg-static-dns" type="text" value="1.1.1.1 9.9.9.9" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 5. Software Bundles -->
+            <div class="section-card">
+              <h3 data-i18n="step3.bundles.title">5. Software Bundles (First Boot over Internet)</h3>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="cfg-container" data-i18n="step3.bundles.containerRuntime">Container Runtime</label>
+                  <select id="cfg-container">
+                    <option value="docker">Docker + Compose (Recommended)</option>
+                    <option value="podman">Podman (Daemonless)</option>
+                    <option value="none">None</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-filesharing" data-i18n="step3.bundles.filesharing">Network File Sharing (SMB)</label>
+                  <select id="cfg-filesharing">
+                    <option value="none" data-i18n="step3.bundles.fsNone">None</option>
+                    <option value="ksmbd" data-i18n="step3.bundles.fsKsmbd">ksmbd (In-kernel SMB3)</option>
+                    <option value="samba" data-i18n="step3.bundles.fsSamba">Samba</option>
+                  </select>
+                </div>
+              </div>
+              <div class="checkbox-grid">
+                <label class="checkbox-row"><input id="cfg-smart" type="checkbox" checked /> <span data-i18n="step3.bundles.smartmontools"></span></label>
+                <label class="checkbox-row"><input id="cfg-unattended" type="checkbox" checked /> <span data-i18n="step3.bundles.unattended"></span></label>
+                <label class="checkbox-row"><input id="cfg-kopia" type="checkbox" /> <span data-i18n="step3.bundles.kopia"></span></label>
+                <label class="checkbox-row"><input id="cfg-wireguard" type="checkbox" /> <span data-i18n="step3.bundles.wireguard"></span></label>
+                <label class="checkbox-row"><input id="cfg-nut" type="checkbox" /> <span data-i18n="step3.bundles.nut"></span></label>
+              </div>
+            </div>
+
+            <!-- 6. Advanced Hardware Tuning -->
+            <details class="section-card accordion">
+              <summary data-i18n="step3.advanced.title">Advanced Hardware Tuning (Experts)</summary>
+              <div class="form-grid-3 adv-body">
+                <div class="field">
+                  <label for="cfg-zram-size" data-i18n="step3.advanced.zramSize"></label>
+                  <input id="cfg-zram-size" type="number" min="64" max="2048" value="512" />
+                </div>
+                <div class="field">
+                  <label for="cfg-zram-algo" data-i18n="step3.advanced.zramAlgo"></label>
+                  <select id="cfg-zram-algo">
+                    <option value="zstd">zstd</option>
+                    <option value="lz4">lz4</option>
+                    <option value="lzo-rle">lzo-rle</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-governor" data-i18n="step3.advanced.cpuGov"></label>
+                  <select id="cfg-governor">
+                    <option value="schedutil">schedutil</option>
+                    <option value="ondemand">ondemand</option>
+                    <option value="powersave">powersave</option>
+                    <option value="performance">performance</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-blkdiscard" data-i18n="step3.advanced.blkdiscard"></label>
+                  <select id="cfg-blkdiscard">
+                    <option value="auto">auto</option>
+                    <option value="yes">yes</option>
+                    <option value="no">no</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-fstrim" data-i18n="step3.advanced.fstrim"></label>
+                  <select id="cfg-fstrim">
+                    <option value="auto">auto</option>
+                    <option value="yes">yes</option>
+                    <option value="no">no</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-spindown" data-i18n="step3.advanced.hddSpindown"></label>
+                  <input id="cfg-spindown" type="number" min="0" max="330" value="0" />
+                </div>
+              </div>
+              <div class="field-group-label adv-toggles-label" data-i18n="step3.advanced.togglesTitle">Hardware Toggles</div>
+              <div class="checkbox-grid-3">
+                <label class="checkbox-row"><input id="cfg-zram" type="checkbox" checked /> <span data-i18n="step3.advanced.zramEnable"></span></label>
+                <label class="checkbox-row"><input id="cfg-journald" type="checkbox" checked /> <span data-i18n="step3.advanced.journald"></span></label>
+                <label class="checkbox-row"><input id="cfg-watchdog" type="checkbox" checked /> <span data-i18n="step3.advanced.watchdog"></span></label>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- STEP 4: Review, Verify (Mandatory Dry-Run) & Execute -->
+        <section id="step-4" class="step-panel">
+          <div class="panel-header">
+            <h1 data-i18n="step4.heading">Review, Verify &amp; Install</h1>
+            <p class="muted" data-i18n="step4.subheading"></p>
+          </div>
+
+          <div id="summary-grid" class="summary-grid"></div>
+
+          <div class="partition-viz">
+            <div id="partition-bar-step4" class="partition-bar"></div>
+            <div id="partition-legend-step4" class="partition-legend"></div>
+          </div>
+
+          <details class="section-card accordion">
+            <summary data-i18n="step4.previewConfig">Show generated config &amp; GPT script</summary>
+            <div class="code-split">
+              <pre id="preview-conf-pre" class="code-box"></pre>
+              <pre id="preview-sfdisk-pre" class="code-box"></pre>
+            </div>
+          </details>
+
+          <div id="dryrun-gate-card" class="section-card gate-card">
+            <div class="row-between wrap-gap">
+              <strong data-i18n="step4.dryRunExplainTitle">Step 1: Verify &amp; Simulate (Required before writing)</strong>
+              <span id="dryrun-gate-badge" class="badge badge-warn"></span>
+            </div>
+            <p class="small muted gate-body" data-i18n="step4.dryRunExplainBody"></p>
+            <div class="action-row">
+              <button id="btn-dry-run" class="btn btn-primary" type="button" data-i18n="step4.btnDryRun">1. Verify &amp; Simulate (Dry-Run)</button>
+              <button id="btn-flash" class="btn btn-danger" type="button" disabled data-i18n="step4.btnFlash">2. Format &amp; Install</button>
+            </div>
+          </div>
+
+          <div id="exec-panel" class="section-card hidden">
+            <div class="row-between">
+              <h3 id="exec-status-title" data-i18n="step4.progressTitle">Operation Progress</h3>
+              <button id="btn-copy-log" class="btn btn-ghost btn-sm" type="button" data-i18n="step4.copyLog">Copy Log</button>
+            </div>
+            <div class="progress-track">
+              <div id="exec-progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <pre id="exec-log" class="log-box"></pre>
+            <div id="next-steps-box" class="next-steps hidden"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Bottom Wizard Nav & Credits Footer -->
+    <footer class="bottom-bar">
+      <div class="credits-line">
+        <span>WDMCH Installer</span>
+        <span>·</span>
+        <a id="link-author" href="#" class="link-inline"></a>
+        <span>·</span>
+        <a id="link-repo" href="#" class="link-inline">github.com/galerio/WDMCH</a>
+        <span>·</span>
+        <span data-i18n="app.footerLicense">MIT License</span>
+      </div>
+      <div class="wizard-nav">
+        <button id="btn-back" class="btn btn-secondary hidden" type="button" data-i18n="nav.back">Back</button>
+        <button id="btn-next" class="btn btn-primary" type="button" data-i18n="nav.next">Continue</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MODAL: Danger Confirmation -->
+  <div id="modal-danger" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-danger">
+      <div class="danger-header">
+        <span class="danger-icon">⚠️</span>
+        <h2 data-i18n="step4.danger.title">FINAL WARNING</h2>
+      </div>
+      <p class="danger-body" data-i18n="step4.danger.body"></p>
+      <div id="danger-device-box" class="danger-device-box"></div>
+      <label class="checkbox-row danger-check">
+        <input id="danger-checkbox" type="checkbox" />
+        <span data-i18n="step4.danger.confirmCheck"></span>
+      </label>
+      <div class="field">
+        <label id="danger-type-label" for="danger-type-input"></label>
+        <input id="danger-type-input" type="text" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="modal-actions">
+        <button id="btn-danger-cancel" class="btn btn-secondary" type="button" data-i18n="step4.danger.cancel">Cancel</button>
+        <button id="btn-danger-confirm" class="btn btn-danger" type="button" disabled data-i18n="step4.danger.proceed">Erase &amp; Install Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Credits -->
+  <div id="modal-credits" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="row-between">
+        <h2 data-i18n="credits.title">Credits &amp; Acknowledgements</h2>
+        <button id="btn-credits-close-x" class="btn btn-ghost btn-sm" type="button">✕</button>
+      </div>
+      <div class="credits-section">
+        <div class="small muted" data-i18n="credits.authorHeading"></div>
+        <div class="author-hero">
+          <div>
+            <strong class="author-name">galerio</strong>
+            <div class="small muted" data-i18n="credits.authorRole"></div>
+          </div>
+          <button id="btn-open-author" class="btn btn-secondary btn-sm" type="button">github.com/galerio</button>
+        </div>
+      </div>
+      <div class="credits-section">
+        <div id="credits-translators-heading" class="small muted"></div>
+        <div id="credits-translators-list" class="small"></div>
+      </div>
+      <div class="credits-section">
+        <div class="small muted" data-i18n="credits.communityHeading"></div>
+        <ul id="credits-community-list" class="credits-list"></ul>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-open-repo" class="btn btn-secondary" type="button" data-i18n="credits.repoLink">Open GitHub Repository</button>
+        <button id="btn-credits-close" class="btn btn-primary" type="button" data-i18n="credits.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Translations -->
+  <div id="modal-translations" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-wide">
+      <div class="row-between">
+        <h2 data-i18n="translations.title">Languages &amp; Community Translations</h2>
+        <button id="btn-trans-close-x" class="btn btn-ghost btn-sm" type="button">✕</button>
+      </div>
+      <p class="small muted" data-i18n="translations.intro"></p>
+      <div class="table-wrap">
+        <table class="locale-table">
+          <thead>
+            <tr>
+              <th data-i18n="translations.colLang">Language</th>
+              <th data-i18n="translations.colCode">Code</th>
+              <th data-i18n="translations.colProgress">Completeness</th>
+              <th data-i18n="translations.colAuthors">Translators</th>
+              <th data-i18n="translations.colSource">Source</th>
+            </tr>
+          </thead>
+          <tbody id="locale-table-body"></tbody>
+        </table>
+      </div>
+      <p class="small muted" data-i18n="translations.howTo"></p>
+      <div id="trans-feedback" class="small accent-text hidden"></div>
+      <div class="modal-actions wrap-gap">
+        <button id="btn-export-locale" class="btn btn-secondary" type="button" data-i18n="translations.exportTemplate">Export English Template</button>
+        <button id="btn-open-locales-dir" class="btn btn-secondary" type="button" data-i18n="translations.openFolder">Open Custom Locales Folder</button>
+        <button id="btn-reload-locales" class="btn btn-secondary" type="button" data-i18n="translations.reload">Reload Languages</button>
+        <button id="btn-trans-close" class="btn btn-primary" type="button" data-i18n="credits.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

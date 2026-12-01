@@ -1,0 +1,137 @@
+{
+  "name": "wdmch-installer",
+  "productName": "WDMCH Installer",
+  "version": "0.1.0",
+  "description": "Cross-platform GUI installer for WD My Cloud Home (RTD1295 Monarch) running Linux 6.18 LTS",
+  "main": "main.js",
+  "author": {
+    "name": "galerio",
+    "url": "https://github.com/galerio"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/galerio/WDMCH",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/galerio/WDMCH.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs",
+    "check-locales": "node scripts/check-locales.mjs",
+    "lint": "node scripts/check-locales.mjs && node --check main.js && node --check preload.js && node --check src/core/config-engine.js && node --check src/core/disk-layout.js && node --check src/core/disk-detector.js && node --check src/core/i18n.js && node --check src/core/kit-manager.js && node --check src/core/executor.js && node --check src/renderer/app.js",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux",
+    "dist:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "io.github.galerio.wdmch.installer",
+    "productName": "WDMCH Installer",
+    "copyright": "Copyright (c) 2026 galerio",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "assets/**/*",
+      "locales/**/*.json",
+      "src/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../builder",
+        "to": "wdmch-core/builder",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../installer/lib",
+        "to": "wdmch-core/installer/lib",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../config",
+        "to": "wdmch-core/config",
+        "filter": [
+          "sources.lock.env",
+          "wdmch-install.conf.example"
+        ]
+      },
+      {
+        "from": "../CREDITS.md",
+        "to": "wdmch-core/CREDITS.md"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "wdmch-core/LICENSE"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "WDMCH-Installer-${version}-win-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "System",
+      "icon": "assets/icon.png",
+      "artifactName": "WDMCH-Installer-${version}-linux-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png",
+      "identity": null,
+      "artifactName": "WDMCH-Installer-${version}-mac-${arch}.${ext}"
+    }
+  }
+}

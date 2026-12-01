@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const configEngine = require('../src/core/config-engine.js');
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..', '..');
+
+test('parses official wdmch-install.conf.example cleanly', () => {
+  const raw = fs.readFileSync(path.join(repoRoot, 'config', 'wdmch-install.conf.example'), 'utf8');
+  const parsed = configEngine.parseConfigText(raw);
+  assert.equal(parsed.DISTRO, 'debian13');
+  assert.equal(parsed.DISK_TYPE, 'auto');
+  assert.equal(parsed.ROOT_SIZE_GB, 20);
+  assert.equal(parsed.DATA_SIZE_GB, 'auto');
+  assert.equal(parsed.OVERPROVISION_PCT, 'auto');
+});
+
+test('handles CRLF line endings and round-trip serialization', () => {
+  const crlf = 'DISTRO="alpine324"\r\nROOT_SIZE_GB=16\r\nHOSTNAME="nas-box"\r\nNET_MODE="static"\r\nSTATIC_IP="192.168.1.50/24"\r\nSTATIC_GW="192.168.1.1"\r\n';
+  const parsed = configEngine.parseConfigText(crlf);
+  assert.equal(parsed.DISTRO, 'alpine324');
+  assert.equal(parsed.ROOT_SIZE_GB, 16);
+  const serialized = configEngine.serializeConfig(parsed);
+  assert.ok(!serialized.includes('\r'));
+  const reparsed = configEngine.parseConfigText(serialized);
+  assert.deepEqual(reparsed, parsed);
+});
+
+test('rejects unknown config keys', () => {
+  assert.throws(
+    () => configEngine.parseConfigText('UNKNOWN_KEY="foo"\n'),
+    (err) => err.code === 'unknown_key'
+  );
+});
+
+test('enforces anti-lockout SSH guard and forbidden system mountpoints', () => {
+  const cfg = configEngine.getDefaultConfig();
+  const noKey = configEngine.validateConfig(cfg, { hasSshKey: false, sshKeyContent: '' });
+  assert.equal(noKey.valid, false);
+  assert.ok(noKey.errors.some((e) => e.code === 'ssh_lockout_no_key'));
+
+  const badMp = { ...cfg, DATA_MOUNTPOINT: '/etc' };
+  const badMpRes = configEngine.validateConfig(badMp, {
+    sshKeyContent: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host',
+  });
+  assert.equal(badMpRes.valid, false);
+  assert.ok(badMpRes.errors.some((e) => e.code === 'forbidden_system_mountpoint'));
+
+  const validRes = configEngine.validateConfig(cfg, {
+    sshKeyContent: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host',
+  });
+  assert.equal(validRes.valid, true);
+  assert.equal(validRes.errors.length, 0);
+});
+
+test('validates static IPv4 CIDR and emits stability warnings when appropriate', () => {
+  const cfg = {
+    ...configEngine.getDefaultConfig(),
+    NET_MODE: 'static',
+    STATIC_IP: '999.1.1.1/24',
+    STATIC_GW: 'not-an-ip',
+    ENABLE_ZRAM: 'no',
+    SWAP_SIZE_GB: 0,
+  };
+  const res = configEngine.validateConfig(cfg, {
+    sshKeyContent: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host',
+  });
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.some((e) => e.code === 'invalid_static_ip'));
+  assert.ok(res.errors.some((e) => e.code === 'invalid_static_gw'));
+  assert.ok(res.warnings.some((w) => w.code === 'no_swap_no_zram'));
+});

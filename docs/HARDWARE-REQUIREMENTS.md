@@ -52,11 +52,12 @@ A USB stick is required **only** for **Workflow B** (installing on the WDMCH its
 | **Port & Hubs** | Plug directly into the rear USB port | Avoid unpowered USB hubs during rescue boot. |
 | **Root Layout Contract** | Fixed boot files in **stick root** (NO `boot/` folder) | U-Boot reads `/sata.uImage`, `/rescue.sata.dtb`, and `/rescue.root.sata.cpio.gz_pad.img` (exact **4,194,304 bytes**) directly from partition 1 root. Use `builder/prepare-usb.sh` or `builder/prepare-usb.ps1` to format/verify automatically. |
 
-### Formatting Tips (If Preparing Manually)
+### Formatting Tips (If Preparing Manually or via CLI)
 - **Linux**: `sudo bash builder/prepare-usb.sh --device /dev/sdX --tree dist/usb-tree` automatically writes a clean **MBR + single FAT32 (`0x0c`)** layout, copies files, and verifies `SHA256SUMS` + exact 4 MiB rescue size.
+- **macOS**: `sudo bash builder/prepare-usb-macos.sh --device /dev/diskN --tree dist/usb-tree` formats external USB sticks as **MBR + FAT32 (`WDMCH_USB`)** via `diskutil` (blocking the macOS internal/APFS system disk), copies files, and verifies `SHA256SUMS` + exact 4 MiB rescue size.
 - **Windows**:
-  - For drives `<= 32 GiB`, ensure the drive is initialized as **MBR** (not GPT) in Disk Management / `diskpart` (`convert mbr`), format as **FAT32**, then run `.\builder\prepare-usb.ps1 -DriveLetter E -TreePath .\dist\usb-tree`.
-  - For drives `> 32 GiB`, either create a single `<= 32 GiB` primary MBR FAT32 partition or use Rufus (select *Non bootable*, **MBR**, **Large FAT32**) before running `prepare-usb.ps1`.
+  - Run `.\builder\prepare-usb.ps1 -DiskNumber N -Format` (as Administrator) to automatically clear/initialize **MBR**, create a FAT32 primary partition (automatically capped at **30 GiB** on drives `> 32 GiB` for Windows FAT32 & 2015 U-Boot compatibility), copy files, and verify checksums.
+  - Or on an already MBR + FAT32 formatted drive (`<= 32 GiB`), run `.\builder\prepare-usb.ps1 -DriveLetter E -TreePath .\dist\usb-tree`.
 
 ---
 

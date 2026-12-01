@@ -159,9 +159,21 @@ guard_host_disk() {
 
 # Resolve host-native verona-tool binary (build pure-Go host binary on demand)
 resolve_host_verona() {
-    local out_bin="${REPO_ROOT}/build/verona-tool-host"
+    local build_base="${WDMCH_BUILD_DIR:-}"
+    if [ -z "$build_base" ]; then
+        if [ -w "${REPO_ROOT}/build" ] || { [ ! -e "${REPO_ROOT}/build" ] && [ -w "$REPO_ROOT" ]; }; then
+            build_base="${REPO_ROOT}/build"
+        else
+            build_base="${XDG_CACHE_HOME:-/tmp}/wdmch-build"
+        fi
+    fi
+    local out_bin="${build_base}/verona-tool-host"
     if [ -x "$out_bin" ]; then
         printf '%s' "$out_bin"
+        return 0
+    fi
+    if [ -x "${REPO_ROOT}/build/verona-tool-host" ]; then
+        printf '%s' "${REPO_ROOT}/build/verona-tool-host"
         return 0
     fi
     if command -v verona-tool >/dev/null 2>&1; then
@@ -177,8 +189,8 @@ resolve_host_verona() {
     if command -v go >/dev/null 2>&1; then
         # shellcheck source=config/sources.lock.env
         . "${REPO_ROOT}/config/sources.lock.env"
-        local src="${REPO_ROOT}/build/verona-tool-src"
-        mkdir -p "${REPO_ROOT}/build"
+        local src="${build_base}/verona-tool-src"
+        mkdir -p "$build_base"
         if [ ! -d "${src}/.git" ]; then
             git clone --filter=blob:none "$VERONA_REPO" "$src" >/dev/null
         fi
@@ -428,7 +440,15 @@ else
     CLEAN_FW="${TREE_DIR}/payload/clean-boot/fwtable-clean.bin"
     CLEAN_CFG_XZ="${TREE_DIR}/payload/clean-boot/config-part.img.xz"
     if [ ! -s "$CLEAN_FW" ]; then
-        CLEAN_FW="${REPO_ROOT}/build/clean-boot/fwtable-clean.bin"
+        clean_base="${WDMCH_BUILD_DIR:-}"
+        if [ -z "$clean_base" ]; then
+            if [ -w "${REPO_ROOT}/build" ] || { [ ! -e "${REPO_ROOT}/build" ] && [ -w "$REPO_ROOT" ]; }; then
+                clean_base="${REPO_ROOT}/build"
+            else
+                clean_base="${TMPDIR:-/tmp}/wdmch-build"
+            fi
+        fi
+        CLEAN_FW="${clean_base}/clean-boot/fwtable-clean.bin"
         python3 "${SCRIPT_DIR}/gen-clean-fwtable.py" -o "$CLEAN_FW"
     fi
     dd if="$CLEAN_FW" of="$(wdmch_part_path "$WORK_DEV" 1)" bs=1024 conv=fsync status=none

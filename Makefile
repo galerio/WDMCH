@@ -6,15 +6,19 @@ DIST_DIR  ?= dist
 VENDOR_DIR ?= vendor-blobs
 CONFIG_FILE ?= config/wdmch-install.conf.example
 
-.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot \
+.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-gui gui \
         fetch fetch-kit clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
 
 help:
 	@echo "WDMCH Linux 6.18 Multi-Distro Installer"
 	@echo ""
+	@echo "Desktop GUI Application (Windows, Linux, macOS):"
+	@echo "  make gui             Launch the WDMCH Desktop GUI Installer (cd gui && npm start)"
+	@echo ""
 	@echo "Validation & Tests (safe, no hardware required):"
 	@echo "  make lint            Run shellcheck on all shell scripts"
 	@echo "  make test            Run full automated test suite (config, disk layout, OP, guards)"
+	@echo "  make test-gui        Validate GUI locales, JS syntax, and run GUI unit tests"
 	@echo ""
 	@echo "Quick-start (download prebuilt kit from GitHub Releases):"
 	@echo "  make fetch-kit       Download & SHA-256 verify prebuilt kit into $(DIST_DIR)/usb-tree/"
@@ -56,6 +60,12 @@ test-direct:
 
 test-clean-boot:
 	bash tests/test-clean-boot.sh
+
+test-gui:
+	cd gui && npm run lint && npm test
+
+gui:
+	cd gui && npm start
 
 fetch:
 	bash builder/fetch-upstream.sh "$(BUILD_DIR)"

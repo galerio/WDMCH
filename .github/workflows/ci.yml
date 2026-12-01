@@ -54,3 +54,27 @@ jobs:
         env:
           VERONA_TEST_BIN: /tmp/verona-tool-host
         run: make test
+
+  gui-tests:
+    name: Desktop GUI Locale Validation, Syntax & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install GUI dependencies (without Electron binary download)
+        working-directory: gui
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci || npm install --no-audit --no-fund
+
+      - name: Validate locales, JS syntax & run unit tests
+        working-directory: gui
+        run: |
+          npm run lint
+          npm test

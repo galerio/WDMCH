@@ -81,17 +81,84 @@ jobs:
           name: wdmch-usb-kit
           path: release-out/*
 
-      - name: Publish GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-gui:
+    name: Build Desktop GUI (${{ matrix.os }})
+    needs: build-usb-kit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cmd: npm run dist:win
+          - os: ubuntu-latest
+            cmd: npm run dist:linux
+          - os: macos-latest
+            cmd: npm run dist:mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install GUI dependencies
+        working-directory: gui
+        run: npm ci || npm install --no-audit --no-fund
+
+      - name: Validate locales and run GUI unit tests
+        working-directory: gui
+        run: |
+          npm run lint
+          npm test
+
+      - name: Package Desktop GUI installer
+        working-directory: gui
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: ${{ matrix.cmd }}
+
+      - name: Upload GUI release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ matrix.os }}
+          path: |
+            gui/dist/*.exe
+            gui/dist/*.AppImage
+            gui/dist/*.tar.gz
+            gui/dist/*.dmg
+
+  publish-release:
+    name: Publish GitHub Release (on tag)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-usb-kit, build-gui]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+
+      - name: Collect release files & generate GUI checksums
+        run: |
+          mkdir -p release-final
+          cp all-artifacts/wdmch-usb-kit/* release-final/
+          find all-artifacts/gui-* -maxdepth 2 -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.tar.gz' -o -name '*.dmg' \) -exec cp -v {} release-final/ \;
+          (cd release-final && sha256sum *.zip *.exe *.AppImage *.tar.gz *.dmg 2>/dev/null > SHA256SUMS || sha256sum * > SHA256SUMS)
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           body: |
             > [!WARNING]
-            > **Alpha / Pre-release notice**: Releases tagged with `-alpha` / `-beta` / `-rc` are CI-verified builds (**ShellCheck**, GPT/`sfdisk` layout checks, live `verona-tool` clean-room `FW_TABLE` verification, and reproducible rootfs assembly), **pending end-to-end testing on physical WD My Cloud Home (Monarch) hardware**. Always run `--dry-run` before writing to a disk.
+            > **Alpha / Pre-release notice**: Releases tagged with `-alpha` / `-beta` / `-rc` are CI-verified builds (**ShellCheck**, GPT/`sfdisk` layout checks, live `verona-tool` clean-room `FW_TABLE` verification, reproducible rootfs assembly, and GUI unit tests), **pending end-to-end testing on physical WD My Cloud Home (Monarch) hardware**. Always run `--dry-run` before writing to a disk.
 
-            ### Contents of `wdmch-usb-kit-${{ github.ref_name }}.zip`
+            ### Contents of `wdmch-usb-kit-${{ github.ref_name }}.zip` & Desktop GUI
+            - **WDMCH Installer Desktop GUI** for **Windows** (`.exe`), **Linux** (`.AppImage` / `.tar.gz`), and **macOS** (`.dmg`)
             - **Linux 6.18.59 LTS** (`sata.uImage`, `rescue.sata.dtb`, `modules.tar.xz`) from `symops/monarch-6.18`
             - **100% blob-free clean-room boot metadata** (`FW_TABLE` + `CONFIG` FAT32 + open-source GOLD rescue slots)
             - **`sataboot-rootfs.bin`** (mounts `LABEL=WDMCH_ROOT`, 25 s HDD spin-up window, automatic network rescue fallback)
@@ -101,5 +168,5 @@ jobs:
             - **Adaptive SSD/HDD provisioning scripts** (first-boot modular setup over Internet)
 
             ### Quick Usage
-            Running `builder/flash-disk-direct.sh` (or `.ps1`) or `builder/prepare-usb.sh` (or `.ps1`) automatically downloads and SHA-256 verifies this kit into `dist/usb-tree/` on first run. See [README.md](README.md) and [docs/HARDWARE-REQUIREMENTS.md](docs/HARDWARE-REQUIREMENTS.md).
-          files: release-out/*
+            Launch the **WDMCH Installer** desktop app, or run `builder/flash-disk-direct.sh` (or `.ps1`) / `builder/prepare-usb.sh` (or `.ps1` / `-macos.sh`) from CLI. See [README.md](README.md) and [docs/HARDWARE-REQUIREMENTS.md](docs/HARDWARE-REQUIREMENTS.md).
+          files: release-final/*

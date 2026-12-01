@@ -90,9 +90,15 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │   ├── extract-vendor-blobs.sh      # Extracts & verifies user-supplied WD firmware blobs (never in Git)
 │   ├── assemble-usb-tree.sh         # Packages the complete FAT32 USB tree + manifest
 │   ├── prepare-usb.sh               # Formats MBR+FAT32, writes & verifies the USB stick on Linux
-│   ├── prepare-usb.ps1              # Writes & verifies the FAT32 USB stick on Windows (PowerShell)
+│   ├── prepare-usb.ps1              # Formats (-Format) or writes & verifies the FAT32 USB stick on Windows
+│   ├── prepare-usb-macos.sh         # Formats MBR+FAT32, writes & verifies the USB stick on macOS
 │   ├── flash-disk-direct.sh         # Direct PC-to-Disk flasher on Linux (SSD/HDD + raw --image mode)
 │   └── flash-disk-direct.ps1        # Direct PC-to-Disk flasher on Windows (via WSL2 --mount --bare)
+├── gui/                             # Cross-platform Desktop GUI Installer (Electron: Windows, Linux, macOS)
+│   ├── locales/                     # Community-translatable JSON locales (en.json, it.json)
+│   ├── src/core/                    # Config validator, GPT/OP math, disk detector, kit fetcher, executor
+│   ├── src/renderer/                # 4-step wizard UI with live partition bar & mandatory dry-run gate
+│   └── test/                        # Automated Node.js unit tests (config, disk layout, probes, i18n)
 ├── installer/                       # Runs ON the WDMCH during USB rescue boot
 │   ├── install-wdmch.sh             # Main installer (--dry-run, --disk-type, --config, confirmations)
 │   ├── backup-vendor-firmware.sh    # Backs up p1..p18 from an existing WDMCH disk
@@ -108,6 +114,27 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 ├── tests/                           # Automated CI tests (config, SSD/HDD partition math, sfdisk, guards)
 └── .github/workflows/               # ShellCheck, automated tests, and reproducible release builds
 ```
+
+---
+
+## Desktop GUI Application (Windows, Linux, macOS)
+
+Prefer a guided visual interface alongside the CLI? Use **WDMCH Installer** (`gui/`), a cross-platform desktop app with:
+
+- **Two clear workflows side by side**: **USB Installer Stick** or **Direct Disk Formatting (SSD / HDD)**, each with a concise everyday summary and collapsible expert details.
+- **Optional automatic OS & Kernel kit**: automatically downloads and SHA-256 verifies the prebuilt release kit when needed (with a `?` info guide and optional local folder selector for offline/custom builds).
+- **Safe drive detection & system-disk lock**: scans connected USB sticks and non-system SSD/HDD drives on demand (with manual Refresh), blocks incompatible native `4Kn` drives, and **permanently locks** your computer's OS disk.
+- **Interactive partition layout & safe guardrails**: live stacked partition bar, adaptive SSD (15% OP + TRIM) vs HDD (0% OP full NAS capacity) defaults or clamped manual controls, and anti-lockout SSH validation.
+- **Mandatory Dry-Run verification & danger lock**: requires passing a zero-write simulation (validating config, kit checksums, and GPT math) before unlocking formatting/writing, followed by a `FORMAT` confirmation prompt.
+- **Multilingual & community-translatable**: ships with **English** and **Italiano**, live custom JSON locale loading, and built-in template export — see [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
+
+Run from source (requires Node.js):
+```bash
+cd gui
+npm install
+npm start
+```
+Prebuilt packages (`.exe` / `.AppImage` / `.dmg`) are attached to GitHub Releases.
 
 ---
 
@@ -150,8 +177,10 @@ See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full detail
    - `CONTAINER_RUNTIME` (`docker`, `podman`, or `none`), `FILESHARING` (`none`, `ksmbd`, or `samba`), `INSTALL_KOPIA`, etc.
 
 2. **Prepare the MBR + FAT32 USB stick** *(automatically downloads & verifies `dist/usb-tree/` from GitHub Releases on first run!)*:
-   - **Linux**: `sudo bash builder/prepare-usb.sh --device /dev/sdX` (then copy `config/wdmch-install.conf` and your `authorized_keys` to the stick root)
-   - **Windows**: `.\builder\prepare-usb.ps1 -DriveLetter E -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"`
+   - **Linux**: `sudo bash builder/prepare-usb.sh --device /dev/sdX --config config/wdmch-install.conf --ssh-keys ~/.ssh/id_ed25519.pub`
+   - **Windows** *(existing MBR+FAT32 stick)*: `.\builder\prepare-usb.ps1 -DriveLetter E -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"`
+   - **Windows** *(clean format MBR+FAT32 as Administrator)*: `.\builder\prepare-usb.ps1 -DiskNumber 2 -Format -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"`
+   - **macOS**: `sudo bash builder/prepare-usb-macos.sh --device /dev/diskN --config config/wdmch-install.conf --ssh-keys ~/.ssh/id_ed25519.pub`
    *(Optional advanced build from scratch on Linux/WSL2 instead of downloading the release kit: run `make build-usb` first.)*
 
 3. **Install onto the WDMCH**:
@@ -177,6 +206,7 @@ See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full detail
 - [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md) — Complete reference for `wdmch-install.conf`
 - [docs/VENDOR-BLOBS.md](docs/VENDOR-BLOBS.md) — Optional legacy vendor-blob fallback
 - [docs/RECOVERY.md](docs/RECOVERY.md) — USB rescue boot, SATA initrd rescue fallback, and U-Boot 4.2.2 upgrade
+- [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md) — How to translate the Desktop GUI app into new languages via JSON
 
 ---
 

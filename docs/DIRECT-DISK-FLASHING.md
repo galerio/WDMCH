@@ -1,6 +1,6 @@
 # Direct PC-to-Disk Flashing (SSD & Mechanical HDD — No WDMCH USB Stick Required!)
 
-If you prefer to prepare a fresh or used **SATA SSD** or **mechanical 3.5" NAS HDD** directly on your PC (using a USB-to-SATA adapter/dock or an internal SATA port) and simply install the ready-to-boot drive into your WD My Cloud Home — **skipping the WDMCH USB rescue boot and Reset button altogether** — use our direct flashing tools.
+If you prefer to prepare a fresh or used **SATA SSD** or **mechanical 3.5" NAS HDD** directly on your PC (using a USB-to-SATA adapter/dock or an internal SATA port) and simply install the ready-to-boot drive into your WD My Cloud Home — **skipping the WDMCH USB rescue boot and Reset button altogether** — use our direct flashing tools (or launch the **WDMCH Installer** Desktop GUI in `gui/`, which wraps these exact scripts with automatic drive detection and a mandatory Dry-Run verification gate).
 
 Both tools read the exact same `wdmch-install.conf` (including adaptive SSD/HDD Over-Provisioning, `blkdiscard`, distro choice, SSH keys, and first-boot modules) and flash the SATA boot slots with verified checksums via `verona-tool`.
 

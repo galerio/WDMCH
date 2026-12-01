@@ -14,12 +14,16 @@
 
 .EXAMPLE
     .\builder\prepare-usb.ps1 -DriveLetter E -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
+    .\builder\prepare-usb.ps1 -DiskNumber 2 -Format -ConfigPath .\config\wdmch-install.conf -SshPubKey "$env:USERPROFILE\.ssh\id_ed25519.pub"
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [ValidatePattern('^[A-Za-z]$')]
-    [string]$DriveLetter,
+    [ValidatePattern('^$|^[A-Za-z]$')]
+    [string]$DriveLetter = "",
+
+    [int]$DiskNumber = -1,
+    [switch]$Format,
+    [switch]$Yes,
 
     [string]$TreePath = ".\dist\usb-tree",
     [string]$KitTag = "",
@@ -118,6 +122,63 @@ function Ensure-WdmchKit([string]$TargetTree, [string]$Tag, [string]$Repo, [swit
     }
 }
 
+if ([string]::IsNullOrWhiteSpace($DriveLetter) -and (-not $Format -or $DiskNumber -lt 0)) {
+    throw "Specify either -DriveLetter <X> (existing MBR+FAT32 USB drive) OR -DiskNumber <N> -Format (to format a USB drive as MBR+FAT32)."
+}
+
+if ($Format -and $DiskNumber -ge 0) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin) {
+        throw "Formatting a USB disk (-Format) requires an elevated (Administrator) PowerShell prompt."
+    }
+
+    $targetDisk = Get-Disk -Number $DiskNumber -ErrorAction Stop
+    if ($targetDisk.IsBoot -or $targetDisk.IsSystem) {
+        throw "SAFETY GUARD: Disk $DiskNumber ($($targetDisk.FriendlyName)) is a Windows Boot/System disk. REFUSING to format!"
+    }
+    if ($targetDisk.BusType -ne 'USB') {
+        throw "SAFETY GUARD: Disk $DiskNumber ($($targetDisk.FriendlyName)) has BusType='$($targetDisk.BusType)' (only USB drives can be formatted by prepare-usb.ps1)."
+    }
+    if ($targetDisk.Size -le 0) {
+        throw "SAFETY GUARD: Disk $DiskNumber reports Size=0 (no media inserted)."
+    }
+    $sysLetter = $env:SystemDrive.Substring(0, 1).ToUpperInvariant()
+    $existingParts = Get-Partition -DiskNumber $DiskNumber -ErrorAction SilentlyContinue
+    foreach ($ep in $existingParts) {
+        if ($ep.DriveLetter -and ("$($ep.DriveLetter)".ToUpperInvariant() -eq $sysLetter)) {
+            throw "SAFETY GUARD: Disk $DiskNumber hosts Windows system drive ${sysLetter}:. REFUSING to format!"
+        }
+    }
+
+    if (-not $Yes) {
+        Write-Host "WARNING: ALL DATA ON USB DISK $DiskNumber ($($targetDisk.FriendlyName)) WILL BE DESTROYED (MBR + FAT32)!" -ForegroundColor Red
+        $ans = Read-Host "Type YES to format Disk $DiskNumber as MBR + FAT32"
+        if ($ans -ne "YES") {
+            throw "Aborted by user."
+        }
+    }
+
+    Write-Host "[0/4] Formatting USB Disk $DiskNumber ($($targetDisk.FriendlyName)) as MBR + FAT32 (WDMCH_USB)..." -ForegroundColor Cyan
+    Clear-Disk -Number $DiskNumber -RemoveData -RemoveOEM -Confirm:$false
+    Initialize-Disk -Number $DiskNumber -PartitionStyle MBR
+    # Windows Format-Volume FAT32 limit is 32 GiB; cap partition to 30 GiB on larger sticks
+    # (also optimal for Monarch 2015 U-Boot compatibility).
+    if ($targetDisk.Size -gt 34359738368) {
+        Write-Host "      USB drive > 32 GiB: creating a 30 GiB FAT32 primary partition for U-Boot compatibility." -ForegroundColor Yellow
+        $newPart = New-Partition -DiskNumber $DiskNumber -Size 32212254720 -AssignDriveLetter -IsActive
+    } else {
+        $newPart = New-Partition -DiskNumber $DiskNumber -UseMaximumSize -AssignDriveLetter -IsActive
+    }
+    Start-Sleep -Seconds 2
+    Format-Volume -Partition $newPart -FileSystem FAT32 -NewFileSystemLabel "WDMCH_USB" -Confirm:$false | Out-Null
+    $newPart = Get-Partition -DiskNumber $DiskNumber -PartitionNumber $newPart.PartitionNumber
+    if (-not $newPart.DriveLetter) {
+        throw "Formatted USB partition did not receive a Windows drive letter."
+    }
+    $DriveLetter = "$($newPart.DriveLetter)"
+    Write-Host "      Formatted and mounted as ${DriveLetter}:\" -ForegroundColor Green
+}
+
 $DriveRoot = "${DriveLetter}:\"
 
 if (-not (Test-Path $DriveRoot)) {
@@ -126,7 +187,11 @@ if (-not (Test-Path $DriveRoot)) {
 
 $vol = Get-Volume -DriveLetter $DriveLetter
 if ($vol.DriveType -ne 'Removable') {
-    throw "SAFETY GUARD: Drive $DriveRoot is '$($vol.DriveType)', not a Removable USB drive. Refusing to write!"
+    $partCheck = Get-Partition -DriveLetter $DriveLetter -ErrorAction SilentlyContinue
+    $diskCheck = if ($null -ne $partCheck) { Get-Disk -Number $partCheck.DiskNumber -ErrorAction SilentlyContinue } else { $null }
+    if ($null -eq $diskCheck -or $diskCheck.BusType -ne 'USB' -or $diskCheck.IsBoot -or $diskCheck.IsSystem) {
+        throw "SAFETY GUARD: Drive $DriveRoot is '$($vol.DriveType)' (not a non-system USB drive). Refusing to write!"
+    }
 }
 if ($vol.FileSystem -ne 'FAT32') {
     throw "Drive $DriveRoot is formatted as '$($vol.FileSystem)'. Monarch U-Boot requires FAT32 (MBR, single primary partition #1)."
@@ -134,6 +199,9 @@ if ($vol.FileSystem -ne 'FAT32') {
 $part = Get-Partition -DriveLetter $DriveLetter -ErrorAction SilentlyContinue
 if ($null -ne $part) {
     $usbDisk = Get-Disk -Number $part.DiskNumber -ErrorAction SilentlyContinue
+    if ($null -ne $usbDisk -and ($usbDisk.IsBoot -or $usbDisk.IsSystem)) {
+        throw "SAFETY GUARD: Drive $DriveRoot resides on a Windows Boot/System disk. Refusing to write!"
+    }
     if ($null -ne $usbDisk -and $usbDisk.PartitionStyle -ne 'MBR') {
         throw "USB stick $DriveRoot uses '$($usbDisk.PartitionStyle)' partition style! Monarch U-Boot requires an MBR (msdos) partition table (NOT GPT or partitionless superfloppy). Convert to MBR + FAT32 first."
     }
@@ -169,7 +237,8 @@ if ($ConfigPath -ne "") {
     Copy-Item -Path $ConfigPath -Destination (Join-Path $DriveRoot "wdmch-install.conf") -Force
 }
 if ($SshPubKey -ne "") {
-    Copy-Item -Path $SshPubKey -Destination (Join-Path $DriveRoot "authorized_keys") -Force
+    $keyContent = (Get-Content -Raw -Path $SshPubKey) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText((Join-Path $DriveRoot "authorized_keys"), $keyContent, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "      Installed SSH public key -> ${DriveRoot}authorized_keys"
 }
 
