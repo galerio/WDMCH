@@ -148,6 +148,10 @@ while [ \$# -gt 0 ]; do
             printf 'Slot 5 Kernel\nSlot 7 KernelDeviceTree\nSlot 9 KernelRootFS\n'
             exit 0
             ;;
+        --backup=*)
+            [ "\$is_dry" -eq 0 ] && printf 'fwtable-backup' > "\${1#*=}"
+            shift
+            ;;
         --backup|-B)
             [ "\$is_dry" -eq 0 ] && printf 'fwtable-backup' > "\$2"
             shift 2
@@ -288,13 +292,23 @@ if command -v sfdisk >/dev/null 2>&1 && [ -x "${VERONA_TEST_BIN:-}" ]; then
     mkdir -p "${LIVE_ROOT}/lib/modules/6.18.59/kernel" "${LIVE_ROOT}/etc" "${LIVE_ROOT}/usr/local/sbin"
     printf 'WDMCH_KERNEL_RELEASE="6.18.59"\nWDMCH_KIT_TAG="v0.1.0"\n' > "${LIVE_ROOT}/etc/wdmch-release"
 
+    # Pre-seed initial 6.18.59 boot slots (matching a real installed WDMCH disk)
+    TREE_59="${TMP_DIR}/tree-59"
+    make_stub_usb_tree "$TREE_59" "6.18.59"
+    "$VERONA_TEST_BIN" --platform monarch --device "$LIVE_IMG" \
+        --write --kernel="${TREE_59}/sata.uImage" \
+        --write --dtb="${TREE_59}/rescue.sata.dtb" \
+        --write --rootfs="${TREE_59}/payload/sataboot-rootfs.bin" >/dev/null
+
     WDMCH_FAKE_UNAME_R="6.18.59" ALLOW_FILE_TARGET=1 \
         sh "${REPO_ROOT}/installer/wdmch-update.sh" \
         --from-usb "$UPD_TAR" --device "$LIVE_IMG" --root-dir "$LIVE_ROOT" \
         --verona-bin "$VERONA_TEST_BIN" --yes >/dev/null
 
-    "$VERONA_TEST_BIN" --platform monarch --device "$LIVE_IMG" --list | grep -q '15' || fail "Live verona-tool list unexpected"
-    [ -s "${LIVE_ROOT}/var/backups/wdmch-boot/latest/fwtable.img" ] || fail "Live backup missing"
+    "$VERONA_TEST_BIN" --platform monarch --device "$LIVE_IMG" --list | grep -q '13' || fail "Live verona-tool list missing 13-byte kernel size"
+    for bf in fwtable.img sata.uImage rescue.sata.dtb sataboot-rootfs.bin; do
+        [ -s "${LIVE_ROOT}/var/backups/wdmch-boot/latest/${bf}" ] || fail "Live backup missing/empty ${bf}"
+    done
 
     WDMCH_FAKE_UNAME_R="6.18.65" ALLOW_FILE_TARGET=1 \
         sh "${REPO_ROOT}/installer/wdmch-update.sh" \

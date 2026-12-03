@@ -892,7 +892,7 @@ perform_boot_flash() {
     mkdir -p "$bdir"
     log_info "Backing up current FW_TABLE and active boot slots to ${bdir}..."
     "$VERONA_TOOL" --platform monarch --device "$TARGET_DISK" \
-        --backup "${bdir}/fwtable.img" \
+        --backup="${bdir}/fwtable.img" \
         --read "5:${bdir}/sata.uImage" \
         --read "7:${bdir}/rescue.sata.dtb" \
         --read "9:${bdir}/sataboot-rootfs.bin"
