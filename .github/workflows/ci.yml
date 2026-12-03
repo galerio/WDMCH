@@ -9,14 +9,20 @@ jobs:
   lint-and-test:
     name: ShellCheck, Clean-Room Boot & Automated Installer Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Install tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y shellcheck fdisk dosfstools mtools xz-utils golang-go python3
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -y
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 \
+            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+            install -y --no-install-recommends \
+            shellcheck fdisk dosfstools mtools xz-utils golang-go python3
 
       - name: Ensure no proprietary vendor blobs or secrets are tracked
         run: |
@@ -58,6 +64,7 @@ jobs:
   gui-tests:
     name: Desktop GUI Locale Validation, Syntax & Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

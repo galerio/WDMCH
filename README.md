@@ -5,7 +5,7 @@ A reproducible, config-driven **USB installer, direct PC disk flasher, and OS bu
 Designed for reviving **diskless or repurposed WDMCH units** — whether as a **silent 2.5" SATA SSD micro-server** or as a **high-capacity 3.5" mechanical HDD NAS** (reusing the stock drive or installing a 2 TB – 20 TB+ NAS HDD) — booting **directly from the internal SATA drive** (no permanent USB stick required) on a modern **Linux 6.18 LTS** kernel.
 
 > [!NOTE]
-> **Project Status (`v0.1.0-alpha.2` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, cross-platform Desktop GUI installer (`gui/`), and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE` + GUI unit tests) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
+> **Project Status (`v0.1.0-alpha.3` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, cross-platform Desktop GUI installer (`gui/`), and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE` + GUI unit tests) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
 
 ---
 
