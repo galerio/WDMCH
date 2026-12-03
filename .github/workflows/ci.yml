@@ -18,11 +18,30 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -y
-          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 \
-            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-            install -y --no-install-recommends \
-            shellcheck fdisk dosfstools mtools xz-utils golang-go python3
+          set -euo pipefail
+          pkgs=()
+          command -v shellcheck >/dev/null 2>&1 || pkgs+=(shellcheck)
+          command -v sfdisk     >/dev/null 2>&1 || pkgs+=(fdisk)
+          command -v mkfs.vfat  >/dev/null 2>&1 || pkgs+=(dosfstools)
+          command -v mcopy      >/dev/null 2>&1 || pkgs+=(mtools)
+          command -v xz         >/dev/null 2>&1 || pkgs+=(xz-utils)
+          command -v go         >/dev/null 2>&1 || pkgs+=(golang-go)
+          command -v python3    >/dev/null 2>&1 || pkgs+=(python3)
+          if [ "${#pkgs[@]}" -gt 0 ]; then
+            echo "Installing missing CI tools: ${pkgs[*]}"
+            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f ! -name 'ubuntu*' -delete
+            timeout 180 sudo -E apt-get \
+              -o Acquire::ForceIPv4=true -o Acquire::Retries=3 \
+              -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+              update -y
+            timeout 180 sudo -E apt-get \
+              -o Acquire::ForceIPv4=true -o Acquire::Retries=3 \
+              -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+              -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+              install -y --no-install-recommends "${pkgs[@]}"
+          else
+            echo "All required CI tools already preinstalled."
+          fi
 
       - name: Ensure no proprietary vendor blobs or secrets are tracked
         run: |

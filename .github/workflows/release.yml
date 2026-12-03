@@ -26,12 +26,38 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -y
-          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 \
-            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-            install -y --no-install-recommends \
-            shellcheck fdisk dosfstools mtools curl git cpio gzip xz-utils python3 \
-            debootstrap debian-archive-keyring gpgv golang-go zip
+          set -euo pipefail
+          pkgs=()
+          command -v shellcheck  >/dev/null 2>&1 || pkgs+=(shellcheck)
+          command -v sfdisk      >/dev/null 2>&1 || pkgs+=(fdisk)
+          command -v mkfs.vfat   >/dev/null 2>&1 || pkgs+=(dosfstools)
+          command -v mcopy       >/dev/null 2>&1 || pkgs+=(mtools)
+          command -v curl        >/dev/null 2>&1 || pkgs+=(curl)
+          command -v git         >/dev/null 2>&1 || pkgs+=(git)
+          command -v cpio        >/dev/null 2>&1 || pkgs+=(cpio)
+          command -v gzip        >/dev/null 2>&1 || pkgs+=(gzip)
+          command -v xz          >/dev/null 2>&1 || pkgs+=(xz-utils)
+          command -v python3     >/dev/null 2>&1 || pkgs+=(python3)
+          command -v debootstrap >/dev/null 2>&1 || pkgs+=(debootstrap)
+          [ -f /usr/share/keyrings/debian-archive-keyring.gpg ] || pkgs+=(debian-archive-keyring)
+          command -v gpgv        >/dev/null 2>&1 || pkgs+=(gpgv)
+          command -v go          >/dev/null 2>&1 || pkgs+=(golang-go)
+          command -v zip         >/dev/null 2>&1 || pkgs+=(zip)
+          if [ "${#pkgs[@]}" -gt 0 ]; then
+            echo "Installing missing release dependencies: ${pkgs[*]}"
+            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f ! -name 'ubuntu*' -delete
+            timeout 180 sudo -E apt-get \
+              -o Acquire::ForceIPv4=true -o Acquire::Retries=3 \
+              -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+              update -y
+            timeout 180 sudo -E apt-get \
+              -o Acquire::ForceIPv4=true -o Acquire::Retries=3 \
+              -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+              -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+              install -y --no-install-recommends "${pkgs[@]}"
+          else
+            echo "All required release dependencies already preinstalled."
+          fi
 
       - name: Ensure Debian 13 (Trixie) archive keyring is ready
         run: |
