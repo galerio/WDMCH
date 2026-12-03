@@ -36,6 +36,7 @@ const ALLOWED_KEYS = new Set([
   'INSTALL_WIREGUARD',
   'INSTALL_NUT_CLIENT',
   'UNATTENDED_UPGRADES',
+  'ENABLE_USB_AUTOMOUNT',
 ]);
 
 const FORBIDDEN_DATA_MOUNTPOINTS = new Set([
@@ -100,6 +101,7 @@ function getDefaultConfig() {
     INSTALL_WIREGUARD: 'no',
     INSTALL_NUT_CLIENT: 'no',
     UNATTENDED_UPGRADES: 'yes',
+    ENABLE_USB_AUTOMOUNT: 'no',
   };
 }
 
@@ -241,6 +243,7 @@ function serializeConfig(rawCfg) {
     `INSTALL_WIREGUARD=${quoteValue(cfg.INSTALL_WIREGUARD)}`,
     `INSTALL_NUT_CLIENT=${quoteValue(cfg.INSTALL_NUT_CLIENT)}`,
     `UNATTENDED_UPGRADES=${quoteValue(cfg.UNATTENDED_UPGRADES)}`,
+    `ENABLE_USB_AUTOMOUNT=${quoteValue(cfg.ENABLE_USB_AUTOMOUNT)}`,
     '',
   ];
 
@@ -371,6 +374,7 @@ function validateConfig(rawCfg, context = {}) {
     'INSTALL_WIREGUARD',
     'INSTALL_NUT_CLIENT',
     'UNATTENDED_UPGRADES',
+    'ENABLE_USB_AUTOMOUNT',
   ]) {
     if (!['yes', 'no'].includes(cfg[k])) {
       addErr(k, 'invalid_yesno', { key: k });

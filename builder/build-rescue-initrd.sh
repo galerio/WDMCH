@@ -26,9 +26,11 @@ mkdir -p "$WORK_DIR/root"
 # Install our declarative installer into /usr/local/sbin inside the rescue initrd
 mkdir -p "$WORK_DIR/root/usr/local/sbin/lib" "$WORK_DIR/root/mnt"
 cp -a "${REPO_ROOT}/installer/install-wdmch.sh"            "$WORK_DIR/root/usr/local/sbin/install-wdmch.sh"
+cp -a "${REPO_ROOT}/installer/wdmch-update.sh"             "$WORK_DIR/root/usr/local/sbin/wdmch-update"
+ln -sf wdmch-update                                        "$WORK_DIR/root/usr/local/sbin/wdmch-update.sh"
 cp -a "${REPO_ROOT}/installer/backup-vendor-firmware.sh"   "$WORK_DIR/root/usr/local/sbin/backup-vendor-firmware.sh"
 cp -a "${REPO_ROOT}/installer/lib/"*.sh                    "$WORK_DIR/root/usr/local/sbin/lib/"
-chmod 0755 "$WORK_DIR/root/usr/local/sbin/"*.sh "$WORK_DIR/root/usr/local/sbin/lib/"*.sh
+chmod 0755 "$WORK_DIR/root/usr/local/sbin/"*.sh "$WORK_DIR/root/usr/local/sbin/wdmch-update" "$WORK_DIR/root/usr/local/sbin/lib/"*.sh
 
 # Convenience mount helper called on rescue login or manually
 cat > "$WORK_DIR/root/usr/local/sbin/mount-usb.sh" <<'EOF'
@@ -62,6 +64,7 @@ echo ""
 echo "WDMCH 6.18 Rescue & Installer Shell"
 echo "  Dry run : install-wdmch.sh --dry-run"
 echo "  Install : install-wdmch.sh"
+echo "  Upgrade : install-wdmch.sh --upgrade-boot-only --dry-run"
 echo "  Backup  : backup-vendor-firmware.sh"
 echo ""
 EOF

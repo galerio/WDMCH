@@ -46,8 +46,9 @@ case "$DISTRO" in
             samba) run_mod "${MOD_DIR}/module-samba.sh" ;;
             none)  ;;
         esac
-        [ "$INSTALL_KOPIA" = "yes" ]   && run_mod "${MOD_DIR}/module-kopia.sh"
-        [ "$ENABLE_FIREWALL" = "yes" ] && run_mod "${MOD_DIR}/module-firewall.sh"
+        [ "$INSTALL_KOPIA" = "yes" ]        && run_mod "${MOD_DIR}/module-kopia.sh"
+        [ "$ENABLE_FIREWALL" = "yes" ]      && run_mod "${MOD_DIR}/module-firewall.sh"
+        [ "${ENABLE_USB_AUTOMOUNT:-no}" = "yes" ] && run_mod "${MOD_DIR}/module-usb-automount.sh"
         run_mod "${MOD_DIR}/module-extras.sh"
         apt-get autoremove -y
         apt-get clean
@@ -66,7 +67,8 @@ case "$DISTRO" in
             samba) apk add --no-cache samba && rc-update add samba default ;;
             none)  ;;
         esac
-        [ "$ENABLE_FIREWALL" = "yes" ] && run_mod "${MOD_DIR}/module-firewall.sh"
+        [ "$ENABLE_FIREWALL" = "yes" ]      && run_mod "${MOD_DIR}/module-firewall.sh"
+        [ "${ENABLE_USB_AUTOMOUNT:-no}" = "yes" ] && run_mod "${MOD_DIR}/module-usb-automount.sh"
         run_mod "${MOD_DIR}/module-extras.sh"
         ;;
     *)

@@ -3,11 +3,13 @@
 # ROOTFS_A / ROOTFS_B via verona-tool.
 #
 # Responsibilities:
-#   1. Load exact matching 6.18.59 storage modules (phy-rtk-sata, usb-storage, uas)
-#   2. Smart-poll SATA link (/sys/bus/scsi/devices/{1,2}:0:0:0) instead of long fixed sleeps
-#   3. Mount root filesystem by label (LABEL=WDMCH_ROOT) — no degraded mdadm RAID1!
+#   1. Load exact matching 6.18.59 internal SATA PHY module (phy-rtk-sata.ko);
+#      defer usb-storage/uas to fallback_rescue so attached USB drives never
+#      race SATA spin-up or shadow LABEL=WDMCH_ROOT during normal boot
+#   2. Smart-poll internal SATA link (/sys/bus/scsi/devices/*:0:0:0, excluding /usb)
+#   3. Mount root filesystem by label (LABEL=WDMCH_ROOT) preferring non-USB disks
 #   4. Hand off via exec switch_root /newroot /sbin/init (works with systemd, OpenRC, runit)
-#   5. Automatic Network Rescue Mode fallback if root cannot be mounted
+#   5. Automatic Network Rescue Mode fallback if root cannot be mounted (loads USB drivers)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,17 +87,47 @@ mount -t devtmpfs devtmpfs /dev
 
 echo "[wdmch-boot] Starting Linux $(uname -r) SATA boot initrd..."
 
-for ko in /lib/modules/phy-rtk-sata.ko /lib/modules/usb-storage.ko /lib/modules/uas.ko; do
-    [ -f "$ko" ] && insmod "$ko" 2>/dev/null || true
-done
+# Load ONLY internal SATA PHY during normal boot so attached USB drives/sticks
+# cannot race SATA spin-up or shadow LABEL=WDMCH_ROOT. usb-storage/uas remain
+# bundled for fallback_rescue() and are loaded later by udev once root is mounted.
+[ -f /lib/modules/phy-rtk-sata.ko ] && insmod /lib/modules/phy-rtk-sata.ko 2>/dev/null || true
+
+is_usb_block_dev() {
+    dev_path="$1"
+    dev_base="${dev_path##*/}"
+    [ -n "$dev_base" ] || return 1
+    blk_sys="/sys/class/block/${dev_base}"
+    [ -e "$blk_sys" ] || return 1
+    if command -v readlink >/dev/null 2>&1; then
+        real_sys="$(readlink -f "$blk_sys" 2>/dev/null || true)"
+        case "$real_sys" in
+            */usb*) return 0 ;;
+        esac
+    fi
+    return 1
+}
 
 # Wait dynamically for internal SATA link (host1/host2 on ahci_rtd1295).
 # Breaks immediately on detection (~1-2s on SSD), while allowing up to 25s
 # for high-capacity 3.5" mechanical NAS HDDs to complete cold spin-up.
 i=0
 while [ "$i" -lt 25 ]; do
-    if [ -e /sys/bus/scsi/devices/1:0:0:0 ] || [ -e /sys/bus/scsi/devices/2:0:0:0 ]; then
-        echo "[wdmch-boot] SATA disk detected after ${i}s."
+    sata_ready=0
+    for scsi_dev in /sys/bus/scsi/devices/*:0:0:0; do
+        [ -e "$scsi_dev" ] || continue
+        if command -v readlink >/dev/null 2>&1; then
+            real_scsi="$(readlink -f "$scsi_dev" 2>/dev/null || true)"
+            case "$real_scsi" in
+                */usb*) continue ;;
+                */sata*|*/ata*) sata_ready=1; break ;;
+            esac
+        fi
+        case "$scsi_dev" in
+            */1:0:0:0|*/2:0:0:0) sata_ready=1; break ;;
+        esac
+    done
+    if [ "$sata_ready" -eq 1 ]; then
+        echo "[wdmch-boot] Internal SATA disk detected after ${i}s."
         sleep 1
         break
     fi
@@ -108,6 +140,10 @@ mdev -s 2>/dev/null || true
 fallback_rescue() {
     echo "[wdmch-boot] ERROR: $1"
     echo "[wdmch-boot] Entering Network Rescue Fallback..."
+    for ko in /lib/modules/usb-storage.ko /lib/modules/uas.ko; do
+        [ -f "$ko" ] && insmod "$ko" 2>/dev/null || true
+    done
+    mdev -s 2>/dev/null || true
     mkdir -p /dev/pts /etc
     mount -t devpts devpts /dev/pts 2>/dev/null || true
     [ -f /etc/passwd ] || echo "root::0:0:root:/:/bin/sh" > /etc/passwd
@@ -124,15 +160,26 @@ fallback_rescue() {
     exec /bin/sh -i
 }
 
-# Locate root partition by filesystem label WDMCH_ROOT (immune to sda/sdb order)
+# Locate root partition by filesystem label WDMCH_ROOT (preferring internal SATA, never USB)
 ROOT_DEV=""
 tries=0
 while [ -z "$ROOT_DEV" ] && [ "$tries" -lt 8 ]; do
-    if command -v findfs >/dev/null 2>&1; then
-        ROOT_DEV="$(findfs LABEL=WDMCH_ROOT 2>/dev/null || true)"
+    if command -v blkid >/dev/null 2>&1; then
+        for cand_dev in $(blkid 2>/dev/null | sed -n '/LABEL="WDMCH_ROOT"/s/:.*//p'); do
+            [ -b "$cand_dev" ] || continue
+            if is_usb_block_dev "$cand_dev"; then
+                echo "[wdmch-boot] WARN: Ignoring external USB device ${cand_dev} with duplicate LABEL=WDMCH_ROOT"
+                continue
+            fi
+            ROOT_DEV="$cand_dev"
+            break
+        done
     fi
-    if [ -z "$ROOT_DEV" ] && command -v blkid >/dev/null 2>&1; then
-        ROOT_DEV="$(blkid -L WDMCH_ROOT 2>/dev/null || blkid | grep 'LABEL="WDMCH_ROOT"' | cut -d: -f1 | head -n 1 || true)"
+    if [ -z "$ROOT_DEV" ] && command -v findfs >/dev/null 2>&1; then
+        cand_dev="$(findfs LABEL=WDMCH_ROOT 2>/dev/null || true)"
+        if [ -n "$cand_dev" ] && ! is_usb_block_dev "$cand_dev"; then
+            ROOT_DEV="$cand_dev"
+        fi
     fi
     [ -n "$ROOT_DEV" ] && break
     mdev -s 2>/dev/null || true

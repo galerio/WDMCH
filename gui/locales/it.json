@@ -195,7 +195,8 @@
       "unattended": "Aggiornamenti di sicurezza automatici (Debian)",
       "kopia": "Kopia CLI per backup cifrati",
       "wireguard": "Strumenti VPN WireGuard",
-      "nut": "Client monitoraggio gruppo di continuità NUT"
+      "nut": "Client monitoraggio gruppo di continuità NUT",
+      "usbAutomount": "Montaggio automatico chiavette/HDD USB (/mnt/usb) + comando espulsione sicura"
     },
     "advanced": {
       "title": "Ottimizzazioni Hardware Avanzate (Esperti)",

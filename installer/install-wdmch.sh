@@ -16,6 +16,8 @@ CONFIG_PATH=""
 TARGET_DEV=""
 DISK_TYPE_OVERRIDE=""
 BOOT_META_MODE="clean-room"
+UPGRADE_BOOT_ONLY=0
+INCLUDE_GOLD=0
 DRY_RUN=0
 ASSUME_YES=0
 
@@ -30,6 +32,9 @@ Options:
   --usb-root DIR      Mounted FAT32 USB rescue root (default: /mnt)
   --use-vendor-blobs  Optional fallback: write user-supplied payload/vendor-blobs/
                       instead of default 100% blob-free clean-room boot metadata
+  --upgrade-boot-only Non-destructive recovery/upgrade: update ONLY SATA boot slots
+                      (kernel/DTB/sataboot initrd) and /lib/modules on existing WDMCH_ROOT
+  --include-gold      With --upgrade-boot-only, also update GOLD rescue slots (0, 1, 2)
   --dry-run           Validate config, compute partition/OP plan, write NOTHING
   --yes               Skip interactive confirmation prompt
   -h, --help          Show this help
@@ -38,14 +43,16 @@ EOF
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --config)           CONFIG_PATH="$2"; shift 2 ;;
-        --device)           TARGET_DEV="$2"; shift 2 ;;
-        --disk-type)        DISK_TYPE_OVERRIDE="$2"; shift 2 ;;
-        --usb-root)         USB_ROOT="$2"; shift 2 ;;
-        --use-vendor-blobs) BOOT_META_MODE="vendor-blobs"; shift ;;
-        --dry-run)          DRY_RUN=1; shift ;;
-        --yes)              ASSUME_YES=1; shift ;;
-        -h|--help)          usage; exit 0 ;;
+        --config)            CONFIG_PATH="$2"; shift 2 ;;
+        --device)            TARGET_DEV="$2"; shift 2 ;;
+        --disk-type)         DISK_TYPE_OVERRIDE="$2"; shift 2 ;;
+        --usb-root)          USB_ROOT="$2"; shift 2 ;;
+        --use-vendor-blobs)  BOOT_META_MODE="vendor-blobs"; shift ;;
+        --upgrade-boot-only) UPGRADE_BOOT_ONLY=1; shift ;;
+        --include-gold)      INCLUDE_GOLD=1; shift ;;
+        --dry-run)           DRY_RUN=1; shift ;;
+        --yes)               ASSUME_YES=1; shift ;;
+        -h|--help)           usage; exit 0 ;;
         *)
             printf 'ERROR: Unknown option: %s\n' "$1" >&2
             usage >&2
@@ -58,6 +65,91 @@ done
 if [ -d "${USB_ROOT}/payload/bin" ]; then
     PATH="${USB_ROOT}/payload/bin:${PATH}"
     export PATH
+fi
+
+if [ "$UPGRADE_BOOT_ONLY" -eq 1 ]; then
+    if [ -z "$TARGET_DEV" ]; then
+        TARGET_DEV="$(wdmch_detect_sata_disk)"
+    fi
+    printf '[upgrade-boot] Running safety guards on target: %s\n' "$TARGET_DEV"
+    wdmch_guard_target_device "$TARGET_DEV" "$USB_ROOT"
+
+    for req_f in \
+        "${USB_ROOT}/sata.uImage" \
+        "${USB_ROOT}/rescue.sata.dtb" \
+        "${USB_ROOT}/payload/sataboot-rootfs.bin" \
+        "${USB_ROOT}/payload/modules.tar.xz" \
+        "${USB_ROOT}/payload/verona-tool"
+    do
+        if [ ! -s "$req_f" ]; then
+            printf 'ERROR: Missing required boot upgrade file: %s\n' "$req_f" >&2
+            exit 1
+        fi
+    done
+
+    UPDATER_BIN=""
+    for cand in \
+        "${SCRIPT_DIR}/wdmch-update" \
+        "${SCRIPT_DIR}/wdmch-update.sh" \
+        "${USB_ROOT}/payload/wdmch-update" \
+        "/usr/local/sbin/wdmch-update"
+    do
+        if [ -x "$cand" ]; then
+            UPDATER_BIN="$cand"
+            break
+        fi
+    done
+    if [ -z "$UPDATER_BIN" ]; then
+        printf 'ERROR: wdmch-update script not found in rescue environment or USB payload.\n' >&2
+        exit 1
+    fi
+
+    UPG_MNT=""
+    cleanup_upg() {
+        sync || true
+        if [ -n "$UPG_MNT" ]; then
+            if grep -qs " ${UPG_MNT} " /proc/mounts 2>/dev/null; then
+                umount "$UPG_MNT" >/dev/null 2>&1 || true
+            fi
+            rm -rf "$UPG_MNT" >/dev/null 2>&1 || true
+        fi
+    }
+    trap cleanup_upg EXIT
+
+    if [ "${ALLOW_FILE_TARGET:-0}" = "1" ] && [ -f "$TARGET_DEV" ]; then
+        UPG_MNT="$(mktemp -d /tmp/wdmch-upg-root.XXXXXX)"
+        mkdir -p "${UPG_MNT}/lib/modules" "${UPG_MNT}/etc"
+    else
+        UPG_ROOT_PART=""
+        if command -v blkid >/dev/null 2>&1; then
+            UPG_ROOT_PART="$(blkid 2>/dev/null | awk -v d="$TARGET_DEV" '
+                /LABEL="WDMCH_ROOT"/ {
+                    p = $1; sub(/:$/, "", p)
+                    if (index(p, d) == 1) { print p; exit 0 }
+                }
+            ' || true)"
+        fi
+        [ -n "$UPG_ROOT_PART" ] || UPG_ROOT_PART="$(wdmch_part_path "$TARGET_DEV" 19)"
+        if [ ! -b "$UPG_ROOT_PART" ]; then
+            printf 'ERROR: Existing WDMCH_ROOT partition not found on %s (%s)\n' "$TARGET_DEV" "$UPG_ROOT_PART" >&2
+            exit 1
+        fi
+        UPG_MNT="/tmp/wdmch-upgrade-root"
+        mkdir -p "$UPG_MNT"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            mount -t ext4 -o ro "$UPG_ROOT_PART" "$UPG_MNT"
+        else
+            mount -t ext4 "$UPG_ROOT_PART" "$UPG_MNT"
+        fi
+    fi
+
+    set -- --from-usb "$USB_ROOT" --device "$TARGET_DEV" --root-dir "$UPG_MNT" --verona-bin "${USB_ROOT}/payload/verona-tool"
+    [ "$INCLUDE_GOLD" -eq 1 ] && set -- "$@" --include-gold
+    [ "$DRY_RUN" -eq 1 ] && set -- "$@" --dry-run
+    [ "$ASSUME_YES" -eq 1 ] && set -- "$@" --yes
+
+    "$UPDATER_BIN" "$@"
+    exit 0
 fi
 
 printf '[1/8] Loading and validating configuration: %s\n' "$CONFIG_PATH"
@@ -324,8 +416,35 @@ g2227-regulator
 EOF
 fi
 
-# Install static verona-tool onto the installed OS for future kernel updates
+# Install static verona-tool and wdmch-update onto the installed OS for future updates
 install -m 0755 "${USB_ROOT}/payload/verona-tool" "${TARGET_MNT}/usr/local/sbin/verona-tool"
+if [ -s "${USB_ROOT}/payload/wdmch-update" ]; then
+    install -m 0755 "${USB_ROOT}/payload/wdmch-update" "${TARGET_MNT}/usr/local/sbin/wdmch-update"
+elif [ -s "${SCRIPT_DIR}/wdmch-update.sh" ]; then
+    install -m 0755 "${SCRIPT_DIR}/wdmch-update.sh" "${TARGET_MNT}/usr/local/sbin/wdmch-update"
+elif [ -s "${SCRIPT_DIR}/wdmch-update" ]; then
+    install -m 0755 "${SCRIPT_DIR}/wdmch-update" "${TARGET_MNT}/usr/local/sbin/wdmch-update"
+fi
+
+# Record installed kernel/kit metadata for wdmch-update --check / --prune-modules
+rel_kver="$(ls -1 "${TARGET_MNT}/lib/modules" 2>/dev/null | head -n 1 || printf '6.18.59')"
+rel_ktag="v${rel_kver}"
+rel_vtag="v1.0"
+if [ -r "${USB_ROOT}/manifest.json" ]; then
+    mj_ktag="$(awk '/"kernel_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${USB_ROOT}/manifest.json" || true)"
+    mj_vtag="$(awk '/"verona_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${USB_ROOT}/manifest.json" || true)"
+    [ -n "$mj_ktag" ] && rel_ktag="$mj_ktag"
+    [ -n "$mj_vtag" ] && rel_vtag="$mj_vtag"
+fi
+cat > "${TARGET_MNT}/etc/wdmch-release" <<EOF
+WDMCH_KERNEL_RELEASE="${rel_kver}"
+WDMCH_KERNEL_TAG="${rel_ktag}"
+WDMCH_KIT_TAG="${rel_ktag}"
+WDMCH_VERONA_TAG="${rel_vtag}"
+WDMCH_DISTRO="${DISTRO}"
+WDMCH_BOOT_META_MODE="${BOOT_META_MODE}"
+WDMCH_UPDATED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+EOF
 
 # Stage first-boot provisioning scripts and config
 mkdir -p "${TARGET_MNT}/opt/wdmch-provisioning"

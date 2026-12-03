@@ -195,7 +195,8 @@
       "unattended": "Automatic Security Updates (Debian)",
       "kopia": "Kopia Encrypted Backup CLI",
       "wireguard": "WireGuard VPN Tools",
-      "nut": "NUT UPS Power Monitor Client"
+      "nut": "NUT UPS Power Monitor Client",
+      "usbAutomount": "Auto-mount external USB drives (/mnt/usb) + safe eject CLI"
     },
     "advanced": {
       "title": "Advanced Hardware Tuning (Experts)",

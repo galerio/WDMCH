@@ -48,7 +48,7 @@ chroot "$ROOTFS_DIR" /bin/sh -eu <<'EOF'
         alpine-base openrc busybox-openrc \
         eudev eudev-openrc kmod \
         openssh openssh-server \
-        chrony tzdata ca-certificates curl \
+        chrony tzdata ca-certificates curl xz \
         e2fsprogs btrfs-progs util-linux zram-init
 
     add_svc() {

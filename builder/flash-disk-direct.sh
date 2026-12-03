@@ -570,6 +570,31 @@ elif [ "$DISTRO" = "alpine324" ]; then
 fi
 
 install -m 0755 "${TREE_DIR}/payload/verona-tool" "${TARGET_MNT}/usr/local/sbin/verona-tool"
+if [ -s "${TREE_DIR}/payload/wdmch-update" ]; then
+    install -m 0755 "${TREE_DIR}/payload/wdmch-update" "${TARGET_MNT}/usr/local/sbin/wdmch-update"
+elif [ -s "${REPO_ROOT}/installer/wdmch-update.sh" ]; then
+    install -m 0755 "${REPO_ROOT}/installer/wdmch-update.sh" "${TARGET_MNT}/usr/local/sbin/wdmch-update"
+fi
+
+# Record installed kernel/kit metadata for wdmch-update --check / --prune-modules
+rel_kver="$(ls -1 "${TARGET_MNT}/lib/modules" 2>/dev/null | head -n 1 || printf '6.18.59')"
+rel_ktag="v${rel_kver}"
+rel_vtag="v1.0"
+if [ -r "${TREE_DIR}/manifest.json" ]; then
+    mj_ktag="$(awk '/"kernel_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${TREE_DIR}/manifest.json" || true)"
+    mj_vtag="$(awk '/"verona_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${TREE_DIR}/manifest.json" || true)"
+    [ -n "$mj_ktag" ] && rel_ktag="$mj_ktag"
+    [ -n "$mj_vtag" ] && rel_vtag="$mj_vtag"
+fi
+cat > "${TARGET_MNT}/etc/wdmch-release" <<EOF
+WDMCH_KERNEL_RELEASE="${rel_kver}"
+WDMCH_KERNEL_TAG="${rel_ktag}"
+WDMCH_KIT_TAG="${rel_ktag}"
+WDMCH_VERONA_TAG="${rel_vtag}"
+WDMCH_DISTRO="${DISTRO}"
+WDMCH_BOOT_META_MODE="${BOOT_META_MODE}"
+WDMCH_UPDATED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+EOF
 
 mkdir -p "${TARGET_MNT}/opt/wdmch-provisioning"
 cp -a "${TREE_DIR}/payload/provisioning/." "${TARGET_MNT}/opt/wdmch-provisioning/"

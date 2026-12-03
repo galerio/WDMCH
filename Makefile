@@ -6,8 +6,8 @@ DIST_DIR  ?= dist
 VENDOR_DIR ?= vendor-blobs
 CONFIG_FILE ?= config/wdmch-install.conf.example
 
-.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-gui gui \
-        fetch fetch-kit clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb clean
+.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-gui gui \
+        fetch fetch-kit clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb boot-update clean
 
 help:
 	@echo "WDMCH Linux 6.18 Multi-Distro Installer"
@@ -30,6 +30,7 @@ help:
 	@echo "  make rootfs-debian13 Build minimal Debian 13 (Trixie) ARM64 rootfs tarball"
 	@echo "  make rootfs-alpine   Build minimal Alpine 3.24 ARM64 rootfs tarball"
 	@echo "  make build-usb       Assemble complete USB staging tree in $(DIST_DIR)/usb-tree/"
+	@echo "  make boot-update     Build compact OTA/USB boot-update tarball in $(DIST_DIR)/"
 	@echo "  make clean           Remove $(BUILD_DIR) and $(DIST_DIR)"
 
 lint:
@@ -43,7 +44,7 @@ lint:
 		provisioning/alpine/*.sh \
 		tests/*.sh
 
-test: test-config test-layout test-safety test-direct test-clean-boot
+test: test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount
 	@echo "ALL TESTS PASSED."
 
 test-config:
@@ -60,6 +61,12 @@ test-direct:
 
 test-clean-boot:
 	bash tests/test-clean-boot.sh
+
+test-update:
+	bash tests/test-wdmch-update.sh
+
+test-usb-automount:
+	bash tests/test-usb-automount.sh
 
 test-gui:
 	cd gui && npm run lint && npm test
@@ -90,6 +97,9 @@ rootfs-alpine:
 
 build-usb: fetch clean-boot sataboot rescue rootfs-debian13 rootfs-alpine
 	bash builder/assemble-usb-tree.sh "$(BUILD_DIR)" "$(DIST_DIR)" "$(VENDOR_DIR)"
+
+boot-update:
+	bash builder/build-boot-update.sh "$(DIST_DIR)/usb-tree" "$(DIST_DIR)" dev
 
 clean:
 	rm -rf "$(BUILD_DIR)" "$(DIST_DIR)"

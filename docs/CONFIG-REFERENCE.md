@@ -54,3 +54,4 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 | `INSTALL_WIREGUARD` | `yes`, `no` | `no` | Install `wireguard-tools` (kernel module built into 6.18) |
 | `INSTALL_NUT_CLIENT` | `yes`, `no` | `no` | Install Network UPS Tools client |
 | `UNATTENDED_UPGRADES` | `yes`, `no` | `yes` | Automatic security updates (Debian) |
+| `ENABLE_USB_AUTOMOUNT` | `yes`, `no` | `no` | Auto-mount external USB flash drives/disks under `/mnt/usb/<label>` (`vfat`, `exfat`, `ntfs3`, `ext4`, `btrfs`) and install `wdmch-usb-eject` |

@@ -44,7 +44,8 @@ cp -a "${BUILD_DIR}/clean-boot/config-part.img.xz" "${TREE}/payload/clean-boot/c
 cp -a "${BUILD_DIR}/sataboot-rootfs.bin"         "${TREE}/payload/sataboot-rootfs.bin"
 cp -a "${BUILD_DIR}/upstream/modules.tar.xz"     "${TREE}/payload/modules.tar.xz"
 cp -a "${BUILD_DIR}/upstream/verona-tool"        "${TREE}/payload/verona-tool"
-chmod 0755 "${TREE}/payload/verona-tool"
+cp -a "${REPO_ROOT}/installer/wdmch-update.sh"   "${TREE}/payload/wdmch-update"
+chmod 0755 "${TREE}/payload/verona-tool" "${TREE}/payload/wdmch-update"
 
 for distro in debian13 alpine324; do
     if [ -f "${BUILD_DIR}/${distro}-arm64.tar.xz" ]; then
@@ -83,6 +84,7 @@ fi
     cd "$TREE"
     sha256sum sata.uImage rescue.sata.dtb rescue.root.sata.cpio.gz_pad.img \
               payload/sataboot-rootfs.bin payload/modules.tar.xz payload/verona-tool \
+              payload/wdmch-update \
               payload/clean-boot/fwtable-clean.bin payload/clean-boot/config-part.img.xz > SHA256SUMS
 )
 
@@ -90,6 +92,7 @@ cat > "${TREE}/manifest.json" <<EOF
 {
   "project": "galerio/WDMCH",
   "kernel_tag": "${KERNEL_TAG}",
+  "kernel_release": "${KERNEL_RELEASE}",
   "kernel_commit": "${KERNEL_COMMIT}",
   "verona_tag": "${VERONA_TAG}",
   "verona_commit": "${VERONA_COMMIT}",

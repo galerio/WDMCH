@@ -73,7 +73,9 @@ jobs:
           TAG="${GITHUB_REF_NAME:-dev}"
           mkdir -p release-out
           (cd dist/usb-tree && zip -r "../../release-out/wdmch-usb-kit-${TAG}.zip" .)
-          (cd release-out && sha256sum "wdmch-usb-kit-${TAG}.zip" > SHA256SUMS)
+          bash builder/build-boot-update.sh dist/usb-tree release-out "${TAG}"
+          rm -f release-out/*.sha256
+          (cd release-out && sha256sum "wdmch-usb-kit-${TAG}.zip" "wdmch-boot-update-${TAG}.tar.xz" > SHA256SUMS)
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -159,7 +161,7 @@ jobs:
           (
             cd release-final
             shopt -s nullglob
-            sha256sum *.zip *.exe *.AppImage *.tar.gz *.dmg > SHA256SUMS
+            sha256sum *.zip *.tar.xz *.exe *.AppImage *.tar.gz *.dmg > SHA256SUMS
             cat SHA256SUMS
           )
 
@@ -172,8 +174,9 @@ jobs:
             > [!WARNING]
             > **Alpha / Pre-release notice**: Releases tagged with `-alpha` / `-beta` / `-rc` are CI-verified builds (**ShellCheck**, GPT/`sfdisk` layout checks, live `verona-tool` clean-room `FW_TABLE` verification, reproducible rootfs assembly, and GUI unit tests), **pending end-to-end testing on physical WD My Cloud Home (Monarch) hardware**. Always run `--dry-run` before writing to a disk.
 
-            ### Contents of `wdmch-usb-kit-${{ github.ref_name }}.zip` & Desktop GUI
+            ### Contents of `wdmch-usb-kit-${{ github.ref_name }}.zip`, `wdmch-boot-update-${{ github.ref_name }}.tar.xz` & Desktop GUI
             - **WDMCH Installer Desktop GUI** for **Windows** (`.exe`), **Linux** (`.AppImage` / `.tar.gz`), and **macOS** (`.dmg`)
+            - **Compact OTA / USB Boot Update (`wdmch-boot-update-${{ github.ref_name }}.tar.xz`)**: cohesive Linux 6.18.59 kernel, DTB, matching `sataboot-rootfs.bin`, modules, `verona-tool`, and `wdmch-update` for non-destructive upgrades (`wdmch-update --online` or `--from-usb`) without touching user data
             - **Linux 6.18.59 LTS** (`sata.uImage`, `rescue.sata.dtb`, `modules.tar.xz`) from `symops/monarch-6.18`
             - **100% blob-free clean-room boot metadata** (`FW_TABLE` + `CONFIG` FAT32 + open-source GOLD rescue slots)
             - **`sataboot-rootfs.bin`** (mounts `LABEL=WDMCH_ROOT`, 25 s HDD spin-up window, automatic network rescue fallback)

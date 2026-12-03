@@ -44,6 +44,7 @@ wdmch_config_set_defaults() {
     INSTALL_WIREGUARD="no"
     INSTALL_NUT_CLIENT="no"
     UNATTENDED_UPGRADES="yes"
+    ENABLE_USB_AUTOMOUNT="no"
 }
 
 _wdmch_is_uint() {
@@ -159,6 +160,7 @@ wdmch_config_load() {
             INSTALL_WIREGUARD)     INSTALL_WIREGUARD="$val" ;;
             INSTALL_NUT_CLIENT)    INSTALL_NUT_CLIENT="$val" ;;
             UNATTENDED_UPGRADES)   UNATTENDED_UPGRADES="$val" ;;
+            ENABLE_USB_AUTOMOUNT)  ENABLE_USB_AUTOMOUNT="$val" ;;
             *)
                 printf 'ERROR: Unknown configuration key "%s" at %s:%d\n' "$key" "$cfg_file" "$line_no" >&2
                 return 1
@@ -249,7 +251,7 @@ wdmch_config_validate() {
         SSH_ALLOW_PASSWORD ENABLE_FIREWALL ENABLE_ZRAM \
         JOURNALD_VOLATILE ENABLE_WATCHDOG \
         INSTALL_KOPIA INSTALL_SMARTMONTOOLS INSTALL_WIREGUARD \
-        INSTALL_NUT_CLIENT UNATTENDED_UPGRADES
+        INSTALL_NUT_CLIENT UNATTENDED_UPGRADES ENABLE_USB_AUTOMOUNT
     do
         yn_val=""
         eval "yn_val=\$$yn_var"
@@ -353,6 +355,7 @@ INSTALL_SMARTMONTOOLS='${INSTALL_SMARTMONTOOLS}'
 INSTALL_WIREGUARD='${INSTALL_WIREGUARD}'
 INSTALL_NUT_CLIENT='${INSTALL_NUT_CLIENT}'
 UNATTENDED_UPGRADES='${UNATTENDED_UPGRADES}'
+ENABLE_USB_AUTOMOUNT='${ENABLE_USB_AUTOMOUNT}'
 DATA_FS='${DATA_FS}'
 DATA_MOUNTPOINT='${DATA_MOUNTPOINT}'
 EOF

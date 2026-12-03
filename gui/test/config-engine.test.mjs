@@ -19,17 +19,28 @@ test('parses official wdmch-install.conf.example cleanly', () => {
   assert.equal(parsed.ROOT_SIZE_GB, 20);
   assert.equal(parsed.DATA_SIZE_GB, 'auto');
   assert.equal(parsed.OVERPROVISION_PCT, 'auto');
+  assert.equal(parsed.ENABLE_USB_AUTOMOUNT, 'no');
 });
 
 test('handles CRLF line endings and round-trip serialization', () => {
-  const crlf = 'DISTRO="alpine324"\r\nROOT_SIZE_GB=16\r\nHOSTNAME="nas-box"\r\nNET_MODE="static"\r\nSTATIC_IP="192.168.1.50/24"\r\nSTATIC_GW="192.168.1.1"\r\n';
+  const crlf = 'DISTRO="alpine324"\r\nROOT_SIZE_GB=16\r\nHOSTNAME="nas-box"\r\nNET_MODE="static"\r\nSTATIC_IP="192.168.1.50/24"\r\nSTATIC_GW="192.168.1.1"\r\nENABLE_USB_AUTOMOUNT="yes"\r\n';
   const parsed = configEngine.parseConfigText(crlf);
   assert.equal(parsed.DISTRO, 'alpine324');
   assert.equal(parsed.ROOT_SIZE_GB, 16);
+  assert.equal(parsed.ENABLE_USB_AUTOMOUNT, 'yes');
   const serialized = configEngine.serializeConfig(parsed);
   assert.ok(!serialized.includes('\r'));
   const reparsed = configEngine.parseConfigText(serialized);
   assert.deepEqual(reparsed, parsed);
+});
+
+test('rejects invalid ENABLE_USB_AUTOMOUNT value', () => {
+  const cfg = { ...configEngine.getDefaultConfig(), ENABLE_USB_AUTOMOUNT: 'maybe' };
+  const res = configEngine.validateConfig(cfg, {
+    sshKeyContent: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host',
+  });
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.some((e) => e.field === 'ENABLE_USB_AUTOMOUNT'));
 });
 
 test('rejects unknown config keys', () => {

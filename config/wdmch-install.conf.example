@@ -143,3 +143,7 @@ INSTALL_NUT_CLIENT="no"
 
 # Enable automatic unattended security upgrades (Debian). (yes | no)
 UNATTENDED_UPGRADES="yes"
+
+# Auto-mount external USB flash drives & disks under /mnt/usb/<label>
+# (supports FAT32, exFAT, NTFS via ntfs3, ext4, btrfs; installs wdmch-usb-eject). (yes | no)
+ENABLE_USB_AUTOMOUNT="no"

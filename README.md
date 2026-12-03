@@ -27,7 +27,8 @@ This project combines the modern **`symops/monarch-6.18` (Linux 6.18.59 LTS)** k
 - **Multi-distro on one kernel**:
   - **Debian 13 ("Trixie") minimal ARM64** *(recommended default — full security support through 2028, LTS through 2030, native `glibc`/Docker/Kopia/systemd)*
   - **Alpine Linux 3.24 ARM64** *(ultra-lightweight OpenRC option for single-purpose appliances or pure `ksmbd` NAS / Docker micro-nodes)*
-- **Hardware features enabled on 6.18 LTS**: 600–1400 MHz DVFS via G2227 PMIC, real 0 W hardware power-off, ARMv8 AES Crypto Extensions, cgroups v2, `BPF_JIT`, WireGuard, `ksmbd` in-kernel SMB3, ZRAM (`zstd`).
+- **Hardware features enabled on 6.18 LTS**: 600–1400 MHz DVFS via G2227 PMIC, real 0 W hardware power-off, ARMv8 AES Crypto Extensions, cgroups v2, `BPF_JIT`, WireGuard, `ksmbd` in-kernel SMB3, USB 3.0 + UASP (`exfat`/`ntfs3`/`ext4`), ZRAM (`zstd`).
+- **Non-destructive Boot & Kernel Updates (`wdmch-update`)**: update `sata.uImage`, `rescue.sata.dtb`, `sataboot-rootfs.bin`, and `/lib/modules/` later over SSH from GitHub Releases (`wdmch-update --online`), offline from a USB stick (`wdmch-update --from-usb`), or via USB rescue (`install-wdmch.sh --upgrade-boot-only`) with automatic backups, `--rollback`, and zero loss of user data. See [docs/USB-STORAGE-AND-UPDATES.md](docs/USB-STORAGE-AND-UPDATES.md).
 
 ---
 
@@ -89,6 +90,7 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │   ├── build-rootfs-alpine.sh       # Builds minimal Alpine 3.24 ARM64 rootfs (with PMIC module loading)
 │   ├── extract-vendor-blobs.sh      # Extracts & verifies user-supplied WD firmware blobs (never in Git)
 │   ├── assemble-usb-tree.sh         # Packages the complete FAT32 USB tree + manifest
+│   ├── build-boot-update.sh         # Packages compact OTA/USB wdmch-boot-update-*.tar.xz bundle
 │   ├── prepare-usb.sh               # Formats MBR+FAT32, writes & verifies the USB stick on Linux
 │   ├── prepare-usb.ps1              # Formats (-Format) or writes & verifies the FAT32 USB stick on Windows
 │   ├── prepare-usb-macos.sh         # Formats MBR+FAT32, writes & verifies the USB stick on macOS
@@ -100,7 +102,8 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │   ├── src/renderer/                # 4-step wizard UI with live partition bar & mandatory dry-run gate
 │   └── test/                        # Automated Node.js unit tests (config, disk layout, probes, i18n)
 ├── installer/                       # Runs ON the WDMCH during USB rescue boot
-│   ├── install-wdmch.sh             # Main installer (--dry-run, --disk-type, --config, confirmations)
+│   ├── install-wdmch.sh             # Main installer (--dry-run, --upgrade-boot-only, --disk-type, --config)
+│   ├── wdmch-update.sh              # Unified OTA (GitHub) & offline USB boot/kernel updater + rollback
 │   ├── backup-vendor-firmware.sh    # Backs up p1..p18 from an existing WDMCH disk
 │   └── lib/
 │       ├── config-parser.sh         # CRLF-safe strict config parser & validator
@@ -205,7 +208,8 @@ See [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) for full detail
 - [docs/DIRECT-DISK-FLASHING.md](docs/DIRECT-DISK-FLASHING.md) — Direct PC-to-Disk flashing on Linux & Windows (SSD & HDD, no USB stick needed)
 - [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md) — Complete reference for `wdmch-install.conf`
 - [docs/VENDOR-BLOBS.md](docs/VENDOR-BLOBS.md) — Optional legacy vendor-blob fallback
-- [docs/RECOVERY.md](docs/RECOVERY.md) — USB rescue boot, SATA initrd rescue fallback, and U-Boot 4.2.2 upgrade
+- [docs/RECOVERY.md](docs/RECOVERY.md) — USB rescue boot, SATA initrd rescue fallback, `wdmch-update`, and U-Boot 4.2.2 upgrade
+- [docs/USB-STORAGE-AND-UPDATES.md](docs/USB-STORAGE-AND-UPDATES.md) — External USB 3.0 NAS storage (`ENABLE_USB_AUTOMOUNT`), safe eject, and OTA/USB kernel updates
 - [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md) — How to translate the Desktop GUI app into new languages via JSON
 
 ---

@@ -14,21 +14,51 @@ The WDMCH U-Boot bootloader always supports USB rescue boot without touching you
 
 Our `sataboot-rootfs.bin` flashed to SATA includes an automatic fallback: if `LABEL=WDMCH_ROOT` cannot be found or mounted (e.g. corrupted filesystem or broken `/sbin/init`), the initrd automatically brings up `eth0` via DHCP (fallback `192.168.1.222`) and launches a rescue telnet shell — even with no USB stick attached.
 
-## 3. Updating Linux 6.18 Kernel Later (Directly Over SSH, No USB Stick!)
+## 3. Updating Linux 6.18 Kernel & Boot Slots Later (OTA or USB, Non-Destructive!)
 
-Because `verona-tool` is installed into `/usr/local/sbin/verona-tool` on your WDMCH, future kernel updates (e.g. `6.18.59` -> `6.18.65`) require no physical access:
+Both `/usr/local/sbin/wdmch-update` and `/usr/local/sbin/verona-tool` are pre-installed on every WDMCH. Updating the kernel, DTB, `sataboot-rootfs.bin`, and `/lib/modules/` leaves **all user files, Docker containers, and `/etc` configurations untouched**:
 
-1. Test the new `sata.uImage` via USB rescue first (recommended).
-2. Extract the new `modules.tar.xz` into `/lib/modules/`.
+### Recommended: Unified `wdmch-update` (GitHub OTA or Offline USB)
+```sh
+# Check GitHub Releases for a newer boot/kernel update
+wdmch-update --check
+
+# Preview & apply OTA update (automatically backs up current slots to /var/backups/wdmch-boot/)
+wdmch-update --online --dry-run
+wdmch-update --online
+
+# Or update offline from a USB stick / wdmch-boot-update-*.tar.xz
+wdmch-update --from-usb
+
+# Standard reboot (never `reboot -f` on a live system with mounted USB drives!)
+reboot
+```
+If a new release ever causes issues, restore the previous kernel/DTB/initrd immediately:
+```sh
+wdmch-update --rollback
+```
+*(See [USB-STORAGE-AND-UPDATES.md](USB-STORAGE-AND-UPDATES.md) for details on `--include-gold`, `--prune-modules`, and USB mount safety.)*
+
+### Non-Destructive Recovery Upgrade from USB Rescue Shell
+If the internal SATA drive fails to boot after a manual experiment, boot the USB rescue stick (Section 1) and repair **only** the SATA boot slots + `/lib/modules/` without formatting `WDMCH_ROOT` or `WDMCH_DATA`:
+```sh
+install-wdmch.sh --upgrade-boot-only --dry-run
+install-wdmch.sh --upgrade-boot-only
+reboot -f
+```
+
+### Low-Level Manual Flashing with `verona-tool`
+1. Detect your internal SATA disk first (`lsblk -dn -o NAME,TRAN` — never assume `/dev/sda` when a USB drive is attached!).
+2. Extract the matching `modules.tar.xz` into `/lib/modules/`.
 3. Back up the current firmware table and rehearse with `--dry-run`:
    ```sh
-   verona-tool -p mch -d /dev/sda -B /root/fwtable-backup.img -n -w -k=sata.uImage -w -t=rescue.sata.dtb
+   verona-tool -p mch -d /dev/sdX -B /root/fwtable-backup.img -n -w -k=sata.uImage -w -t=rescue.sata.dtb -w -f=sataboot-rootfs.bin
    ```
-4. Flash with automatic read-back verification:
+4. Flash with automatic read-back verification and run `reboot`:
    ```sh
-   verona-tool -p mch -d /dev/sda -B /root/fwtable-backup.img -w -k=sata.uImage -w -t=rescue.sata.dtb
+   verona-tool -p mch -d /dev/sdX -B /root/fwtable-backup.img -w -k=sata.uImage -w -t=rescue.sata.dtb -w -f=sataboot-rootfs.bin
+   reboot
    ```
-5. Reboot (`reboot`).
 
 ## 4. Optional: Upgrading Legacy U-Boot to 4.2.2
 

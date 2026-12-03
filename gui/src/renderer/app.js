@@ -526,6 +526,7 @@ function syncConfigToForm() {
   $('cfg-kopia').checked = c.INSTALL_KOPIA === 'yes';
   $('cfg-wireguard').checked = c.INSTALL_WIREGUARD === 'yes';
   $('cfg-nut').checked = c.INSTALL_NUT_CLIENT === 'yes';
+  $('cfg-usb-automount').checked = c.ENABLE_USB_AUTOMOUNT === 'yes';
 
   $('cfg-zram').checked = c.ENABLE_ZRAM === 'yes';
   $('cfg-zram-size').value = c.ZRAM_SIZE_MB;
@@ -599,6 +600,7 @@ function readFormIntoConfig() {
   c.INSTALL_KOPIA = $('cfg-kopia').checked ? 'yes' : 'no';
   c.INSTALL_WIREGUARD = $('cfg-wireguard').checked ? 'yes' : 'no';
   c.INSTALL_NUT_CLIENT = $('cfg-nut').checked ? 'yes' : 'no';
+  c.ENABLE_USB_AUTOMOUNT = $('cfg-usb-automount').checked ? 'yes' : 'no';
 
   c.ENABLE_ZRAM = $('cfg-zram').checked ? 'yes' : 'no';
   c.ZRAM_SIZE_MB = Number($('cfg-zram-size').value);
@@ -780,7 +782,7 @@ async function renderStep4() {
     ],
     [
       t('step4.summaryBundles'),
-      `Runtime: ${c.CONTAINER_RUNTIME} · SMB: ${c.FILESHARING}`,
+      `Runtime: ${c.CONTAINER_RUNTIME} · SMB: ${c.FILESHARING}${c.ENABLE_USB_AUTOMOUNT === 'yes' ? ' · USB Auto-Mount' : ''}`,
     ],
     [
       t('step4.summaryTuning'),
@@ -1154,7 +1156,7 @@ function bindEvents() {
     'cfg-op-value', 'cfg-ssh-keys', 'cfg-root-pwd', 'cfg-root-pwd2',
     'cfg-firewall', 'cfg-hostname', 'cfg-timezone', 'cfg-static-ip',
     'cfg-static-gw', 'cfg-static-dns', 'cfg-container', 'cfg-filesharing',
-    'cfg-smart', 'cfg-unattended', 'cfg-kopia', 'cfg-wireguard', 'cfg-nut',
+    'cfg-smart', 'cfg-unattended', 'cfg-kopia', 'cfg-wireguard', 'cfg-nut', 'cfg-usb-automount',
     'cfg-zram', 'cfg-zram-size', 'cfg-zram-algo', 'cfg-governor',
     'cfg-blkdiscard', 'cfg-fstrim', 'cfg-spindown', 'cfg-journald', 'cfg-watchdog',
   ];
