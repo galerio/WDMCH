@@ -81,6 +81,13 @@ for script in "$DEB_TUNING" "$ALP_TUNING"; do
     ' sh "$script" "$COMP_STOCK" "$COMP_CUSTOM" "$COMP_ONLY_LZO" "${TMP_DIR}/nonexistent-comp"
 done
 ok "FIX-01: Debian and Alpine resolve_zram_algo handles stock fallback, custom kernels, and missing sysfs"
+grep -q '10-wdmch-builtin-zram.conf' "$DEB_TUNING" || fail "Debian base-tuning.sh missing builtin zram drop-in"
+grep -q '/sys/block/zram0/reset' "$DEB_TUNING" || fail "Debian base-tuning.sh missing sysfs zram0/reset"
+grep -q 'systemctl restart zramswap.service' "$DEB_TUNING" || fail "Debian base-tuning.sh must restart zramswap.service immediately"
+grep -q 'systemctl disable zramswap.service' "$DEB_TUNING" || fail "Debian base-tuning.sh missing ENABLE_ZRAM=no disable branch"
+grep -q 'unload_on_stop=no' "$ALP_TUNING" || fail "Alpine base-tuning.sh must set unload_on_stop=no for builtin zram"
+grep -q 'rc-update del zram-init boot' "$ALP_TUNING" || fail "Alpine base-tuning.sh missing ENABLE_ZRAM=no disable branch"
+ok "FIX-01b: Debian builtin zram drop-in, immediate restart, ENABLE_ZRAM=no, and Alpine unload_on_stop=no verified"
 
 # ---------------------------------------------------------------------------
 # 2. BOOT-03: pstore / ramoops crash log archiver
@@ -123,9 +130,27 @@ done
 [ ! -d "${FAKE_ARCHIVE}/20261204T020000Z" ] || fail "Second oldest pstore dir 020000Z should have been pruned"
 [ -d "${FAKE_ARCHIVE}/20261204T030000Z" ] || fail "Newest pstore dir 030000Z should be kept"
 [ -d "${FAKE_ARCHIVE}/20261204T040000Z" ] || fail "Newest pstore dir 040000Z should be kept"
+
+# Console-only warm reboot / watchdog reset must rotate in last-console/ and NEVER evict panic dirs
+for ts in 20261204T050000Z 20261204T060000Z 20261204T070000Z; do
+    printf 'warm reboot console %s\n' "$ts" > "${FAKE_PSTORE}/console-ramoops-0"
+    printf 'ftrace sample %s\n' "$ts" > "${FAKE_PSTORE}/ftrace-ramoops-0"
+    WDMCH_PSTORE_NO_MOUNT=1 WDMCH_PSTORE_DIR="$FAKE_PSTORE" WDMCH_PSTORE_DEST="$FAKE_ARCHIVE" \
+        WDMCH_PSTORE_TIMESTAMP="$ts" WDMCH_PSTORE_KEEP=2 sh "$PSTORE_SCRIPT"
+done
+[ ! -e "${FAKE_PSTORE}/console-ramoops-0" ] || fail "console-ramoops-0 should be cleared after saving last-console"
+[ ! -e "${FAKE_PSTORE}/ftrace-ramoops-0" ] || fail "ftrace-ramoops-0 should be cleared after saving last-console"
+[ -d "${FAKE_ARCHIVE}/20261204T030000Z" ] || fail "Panic dir 030000Z must NOT be evicted by console-only reboots"
+[ -d "${FAKE_ARCHIVE}/20261204T040000Z" ] || fail "Panic dir 040000Z must NOT be evicted by console-only reboots"
+[ ! -d "${FAKE_ARCHIVE}/20261204T070000Z" ] || fail "Console-only reboot must not create timestamped panic dir"
+grep -q 'warm reboot console 20261204T070000Z' "${FAKE_ARCHIVE}/last-console/console-ramoops-0" || fail "last-console should hold latest console-ramoops-0"
+grep -q 'ftrace sample 20261204T070000Z' "${FAKE_ARCHIVE}/last-console/ftrace-ramoops-0" || fail "last-console should hold latest ftrace-ramoops-0"
+grep -q '20261204T070000Z' "${FAKE_ARCHIVE}/last-console/captured-at.txt" || fail "last-console missing captured-at.txt"
+
+grep -q 'systemctl mask systemd-pstore.service' "$DEB_TUNING" || fail "Debian base-tuning.sh must mask systemd-pstore.service"
 grep -q 'wdmch-pstore-save.service' "$DEB_TUNING" || fail "Debian base-tuning.sh missing wdmch-pstore-save.service"
 grep -q '15-wdmch-pstore-save.start' "$ALP_TUNING" || fail "Alpine base-tuning.sh missing 15-wdmch-pstore-save.start"
-ok "BOOT-03: pstore-save archives ramoops logs, frees pstore buffer, and prunes old crash directories"
+ok "BOOT-03: pstore-save archives panic dumps, isolates console-only reboots in last-console, and masks systemd-pstore"
 
 # ---------------------------------------------------------------------------
 # 3. OS-01: Native systemd watchdog on Debian + BusyBox OpenRC watchdog on Alpine
@@ -142,6 +167,8 @@ if grep -q 'pkgs="\$pkgs watchdog"' "$DEB_EXTRAS"; then
     fail "Debian module-extras.sh must not install external watchdog daemon package"
 fi
 grep -q '/etc/conf.d/watchdog' "$ALP_EXTRAS" || fail "Alpine module-extras.sh missing /etc/conf.d/watchdog"
+grep -q 'WATCHDOG_OPTS="-T 15 -t 5"' "$ALP_EXTRAS" || fail "Alpine module-extras.sh WATCHDOG_OPTS must not embed device path"
+grep -q 'WATCHDOG_DEV="/dev/watchdog"' "$ALP_EXTRAS" || fail "Alpine module-extras.sh must set WATCHDOG_DEV=/dev/watchdog"
 grep -q 'rc-update add watchdog' "$ALP_EXTRAS" || fail "Alpine module-extras.sh missing rc-update add watchdog"
 ok "OS-01: Debian uses native systemd watchdog and Alpine configures BusyBox OpenRC watchdog"
 
@@ -238,6 +265,14 @@ printf '%s\n' "$asm_err" | grep -q 'allow-glibc-verona' || fail "assemble-usb-tr
 # With --allow-glibc-verona, assemble succeeds and records verona_static=false
 bash "$ASSEMBLE_SH" --allow-glibc-verona "$MOCK_BUILD" "$MOCK_DIST" "${TMP_DIR}/no-vendor" >/dev/null 2>&1
 grep -q '"verona_static": false' "${MOCK_DIST}/usb-tree/manifest.json" || fail "manifest.json missing verona_static: false"
+
+# Non-ELF verona-tool MUST fail even with --allow-glibc-verona
+cp "$NON_ELF" "${MOCK_BUILD}/upstream/verona-tool"
+nonelf_err=""
+if nonelf_err="$(bash "$ASSEMBLE_SH" --allow-glibc-verona "$MOCK_BUILD" "$MOCK_DIST" "${TMP_DIR}/no-vendor" 2>&1)"; then
+    fail "assemble-usb-tree.sh MUST reject non-ELF verona-tool even with --allow-glibc-verona"
+fi
+printf '%s\n' "$nonelf_err" | grep -q 'not-elf' || fail "Unexpected error for non-ELF verona-tool: ${nonelf_err}"
 
 # With static ELF verona-tool, assemble succeeds cleanly and records static + zram_algorithms
 cp "$ELF_STATIC" "${MOCK_BUILD}/upstream/verona-tool"

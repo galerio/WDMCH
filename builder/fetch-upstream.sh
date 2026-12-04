@@ -120,9 +120,15 @@ else
     fetch_verified "$VERONA_PREBUILT_URL" "$VERONA_PREBUILT_SHA256" "$VERONA_OUT"
     chmod +x "$VERONA_OUT"
     verona_linking="$(wdmch_verona_linking "$VERONA_OUT")"
-    if [ "$verona_linking" = "dynamic" ]; then
-        printf '[fetch] Verified prebuilt verona-tool is dynamically linked (%s); Debian-only.\n' "$verona_linking"
-    fi
+    case "$verona_linking" in
+        not-elf|missing)
+            printf 'ERROR: Downloaded prebuilt verona-tool is invalid (%s); expected an ELF binary.\n' "$verona_linking" >&2
+            exit 1
+            ;;
+        dynamic)
+            printf '[fetch] Verified prebuilt verona-tool is dynamically linked (%s); Debian-only.\n' "$verona_linking"
+            ;;
+    esac
 fi
 
 printf '[fetch] All upstream assets verified in %s\n' "$UPSTREAM_DIR"

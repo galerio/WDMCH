@@ -134,7 +134,26 @@ ALGO=${EFFECTIVE_ZRAM_ALGO}
 SIZE=${ZRAM_SIZE_MB}
 PRIORITY=100
 EOF
-    systemctl enable --now zramswap.service || true
+    mkdir -p /etc/systemd/system/zramswap.service.d
+    cat > /etc/systemd/system/zramswap.service.d/10-wdmch-builtin-zram.conf <<'EOF'
+[Service]
+# Kernel 6.18 builds zram in (=y); upstream zramswap stop runs modprobe -r zram
+# which fails on built-in modules. Swap off and reset zram0 cleanly via sysfs instead.
+ExecStop=
+ExecStop=/bin/sh -c 'swapoff /dev/zram0 2>/dev/null || true; [ -w /sys/block/zram0/reset ] && echo 1 > /sys/block/zram0/reset || true'
+ExecReload=
+ExecReload=/bin/sh -c 'swapoff /dev/zram0 2>/dev/null || true; [ -w /sys/block/zram0/reset ] && echo 1 > /sys/block/zram0/reset || true; exec /usr/sbin/zramswap start'
+EOF
+    systemctl daemon-reload || true
+    systemctl enable zramswap.service || true
+    systemctl restart zramswap.service || true
+else
+    systemctl disable zramswap.service 2>/dev/null || true
+    swapoff /dev/zram0 2>/dev/null || true
+    if [ -w /sys/block/zram0/reset ]; then
+        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+    fi
+    systemctl reset-failed zramswap.service 2>/dev/null || true
 fi
 
 # 3. Kernel sysctl optimizations (low-RAM + Gigabit + ZRAM friendly)
@@ -228,6 +247,9 @@ fi
 
 # 8. Automatic pstore / ramoops crash log archiving
 if [ "${ENABLE_PSTORE_SAVE:-yes}" = "yes" ]; then
+    # Prevent Debian's default systemd-pstore.service (sysinit.target) from emptying
+    # /sys/fs/pstore into /var/lib/systemd/pstore before wdmch-pstore-save.service runs.
+    systemctl mask systemd-pstore.service 2>/dev/null || true
     # shellcheck source=provisioning/pstore-save-common.sh
     # shellcheck disable=SC1091
     . "${SCRIPT_DIR}/../pstore-save-common.sh"

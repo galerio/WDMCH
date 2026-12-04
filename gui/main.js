@@ -297,6 +297,7 @@ function setupIpc() {
       hasSshKey: Boolean(sshKeyContent && sshKeyContent.trim()),
       sshKeyContent: sshKeyContent || '',
       supportedZramAlgos: kitStatus.ready ? kitStatus.kitMeta?.zramAlgorithms : undefined,
+      veronaStatic: kitStatus.ready ? kitStatus.kitMeta?.veronaStatic : undefined,
     });
   });
   ipcMain.handle('config:serialize', (_ev, config) => configEngine.serializeConfig(config));

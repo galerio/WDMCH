@@ -19,10 +19,11 @@ if [ "${ENABLE_WATCHDOG:-yes}" = "yes" ]; then
     mkdir -p /etc/conf.d
     cat > /etc/conf.d/watchdog <<'EOF'
 # RTD119x/129x hardware watchdog (15s timeout, 5s keepalive interval)
-WATCHDOG_OPTS="-T 15 -t 5 /dev/watchdog"
+WATCHDOG_OPTS="-T 15 -t 5"
+WATCHDOG_DEV="/dev/watchdog"
 EOF
     if [ -e /etc/init.d/watchdog ]; then
         rc-update add watchdog default || true
-        rc-service watchdog start || true
+        rc-service watchdog restart || rc-service watchdog start || true
     fi
 fi

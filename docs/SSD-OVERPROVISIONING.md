@@ -24,7 +24,7 @@ HDD_SPINDOWN_MINUTES=0
 | **Weekly `fstrim` (`ENABLE_FSTRIM_TIMER="auto"`)** | **Enabled** (`fstrim.timer` / weekly cron) | **Skipped** (verified live on WDMCH's native SATA controller at first boot!) |
 | **1 MiB Partition Alignment (`p19` at LBA `499,712`)** | **Yes** (aligns to SSD NAND erase blocks) | **Yes** (aligns to 4 KiB physical sectors on Advanced Format `512e` HDDs) |
 | **`WDMCH_DATA` (`ext4`) Reserved Blocks** | **`-m 0`** (0% root reserve; `/` keeps 5%) | **`-m 0`** (reclaims ~200 GB on a 4 TB HDD / ~400 GB on an 8 TB HDD!) |
-| **ZRAM (`zstd`) + Volatile `journald` + `tmpfs /tmp`** | **Enabled** (drastically cuts flash write amplification) | **Enabled** (keeps RAM snappy and prevents constant HDD head seeks/wakeups) |
+| **ZRAM (`lzo-rle`) + Volatile `journald` + `tmpfs /tmp`** | **Enabled** (drastically cuts flash write amplification) | **Enabled** (keeps RAM snappy and prevents constant HDD head seeks/wakeups) |
 | **Optional HDD Standby (`HDD_SPINDOWN_MINUTES`)** | Automatically ignored on SSDs | Disabled (`0`) by default; set `15..30` min for quiet pure-NAS setups |
 
 > [!TIP]

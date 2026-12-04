@@ -120,6 +120,10 @@ case "$verona_linking" in
         fi
         printf '[assemble] WARN: payload/verona-tool is dynamically linked (glibc); Alpine Linux (musl) will not be able to run wdmch-update.\n' >&2
         ;;
+    not-elf|missing)
+        printf 'ERROR: payload/verona-tool is invalid (%s); expected a valid ARM64 ELF binary.\n' "$verona_linking" >&2
+        exit 1
+        ;;
     *)
         verona_static_json="null"
         printf '[assemble] WARN: Could not confirm ELF static linking of payload/verona-tool (%s).\n' "$verona_linking" >&2

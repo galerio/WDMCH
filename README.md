@@ -5,7 +5,7 @@ A reproducible, config-driven **USB installer, direct PC disk flasher, and OS bu
 Designed for reviving **diskless or repurposed WDMCH units** — whether as a **silent 2.5" SATA SSD micro-server** or as a **high-capacity 3.5" mechanical HDD NAS** (reusing the stock drive or installing a 2 TB – 20 TB+ NAS HDD) — booting **directly from the internal SATA drive** (no permanent USB stick required) on a modern **Linux 6.18 LTS** kernel.
 
 > [!NOTE]
-> **Project Status (`v0.1.0-alpha.4` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, cross-platform Desktop GUI installer (`gui/`), and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE` + GUI unit tests) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
+> **Project Status (`v0.1.0-alpha.5` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, cross-platform Desktop GUI installer (`gui/`), and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE` + GUI unit tests) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
 
 ---
 
@@ -112,7 +112,7 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │       └── safety-checks.sh         # Guards against USB stick, 4Kn drives, undersized disks, lockout
 ├── provisioning/                    # Idempotent first-boot provisioning modules
 │   ├── firstboot-runner.sh          # One-shot first-boot orchestrator (/var/log/wdmch-firstboot.log)
-│   ├── pstore-save-common.sh        # Archives ramoops crash logs (/var/log/wdmch-pstore/) on boot
+│   ├── pstore-save-common.sh        # Archives ramoops panic dumps & last-console (/var/log/wdmch-pstore/) on boot
 │   ├── debian/                      # base-tuning (ZRAM fallback, fstrim auto, HDD spindown, pstore), native systemd watchdog, docker, podman, ksmbd, samba, kopia, firewall
 │   └── alpine/                      # base-tuning (OpenRC + PMIC + ZRAM fallback + fstrim + HDD spindown + pstore), BusyBox watchdog, docker, ksmbd, firewall
 ├── docs/                            # Technical documentation & hardware compatibility specs
@@ -129,7 +129,7 @@ Prefer a guided visual interface alongside the CLI? Use **WDMCH Installer** (`gu
 - **Two clear workflows side by side**: **USB Installer Stick** or **Direct Disk Formatting (SSD / HDD)**, each with a concise everyday summary and collapsible expert details.
 - **Optional automatic OS & Kernel kit**: automatically downloads and SHA-256 verifies the prebuilt release kit when needed, inspects `manifest.json` & `verona-tool` ELF static linking inside the `?` kit popover, and supports local folder selection for offline/custom builds.
 - **Safe drive detection & system-disk lock**: scans connected USB sticks and non-system SSD/HDD drives on demand (with manual Refresh), blocks incompatible native `4Kn` drives, and **permanently locks** your computer's OS disk.
-- **Interactive partition layout & safe guardrails**: live stacked partition bar, adaptive SSD (15% OP + TRIM) vs HDD (0% OP full NAS capacity) defaults or clamped manual controls, stock-safe `lzo-rle` ZRAM defaults (with fallback warnings for `zstd`/`lz4`), and anti-lockout SSH validation.
+- **Interactive partition layout & safe guardrails**: live stacked partition bar, adaptive SSD (15% OP + TRIM) vs HDD (0% OP full NAS capacity) defaults or clamped manual controls, stock-safe `lzo-rle` ZRAM defaults (with fallback warnings for `zstd`/`lz4`), Alpine dynamic `verona-tool` guard, and anti-lockout SSH validation.
 - **Mandatory Dry-Run verification & danger lock**: requires passing a zero-write simulation (validating config, kit checksums, and GPT math) before unlocking formatting/writing, followed by a `FORMAT` confirmation prompt.
 - **Multilingual & community-translatable**: ships with **English** and **Italiano**, live custom JSON locale loading, and built-in template export — see [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
 

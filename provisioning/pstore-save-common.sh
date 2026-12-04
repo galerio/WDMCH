@@ -38,61 +38,121 @@ fi
 
 [ -d "$PSTORE_DIR" ] || exit 0
 
-has_crash=0
-for f in "${PSTORE_DIR}"/dmesg-ramoops-* "${PSTORE_DIR}"/console-ramoops-* "${PSTORE_DIR}"/pmsg-ramoops-*; do
-    if [ -f "$f" ]; then
-        has_crash=1
-        break
-    fi
+has_dmesg=0
+has_any=0
+for f in \
+    "${PSTORE_DIR}"/dmesg-ramoops-* \
+    "${PSTORE_DIR}"/console-ramoops-* \
+    "${PSTORE_DIR}"/pmsg-ramoops-* \
+    "${PSTORE_DIR}"/ftrace-ramoops-*
+do
+    [ -f "$f" ] || continue
+    has_any=1
+    case "$f" in
+        */dmesg-ramoops-*) has_dmesg=1 ;;
+    esac
 done
 
-# Zero-write fast path when no ramoops crash records exist
-[ "$has_crash" -eq 1 ] || exit 0
+# Zero-write fast path when no ramoops records exist
+[ "$has_any" -eq 1 ] || exit 0
 
 ts="${WDMCH_PSTORE_TIMESTAMP:-$(date -u '+%Y%m%dT%H%M%SZ')}"
-crash_dir="${ARCHIVE_DIR}/${ts}"
-if [ -e "$crash_dir" ]; then
-    crash_dir="${crash_dir}-$$"
-fi
-mkdir -p "$crash_dir"
 
-saved=0
-for f in "${PSTORE_DIR}"/dmesg-ramoops-* "${PSTORE_DIR}"/console-ramoops-* "${PSTORE_DIR}"/pmsg-ramoops-*; do
-    [ -f "$f" ] || continue
-    dest_file="${crash_dir}/$(basename -- "$f")"
-    if cp -- "$f" "$dest_file" && [ -f "$dest_file" ]; then
-        rm -f -- "$f"
-        saved=$((saved + 1))
-    else
-        log_msg "WARN: Failed to archive $f to $dest_file; keeping pstore entry"
+if [ "$has_dmesg" -eq 1 ]; then
+    crash_dir="${ARCHIVE_DIR}/${ts}"
+    if [ -e "$crash_dir" ]; then
+        crash_dir="${crash_dir}-$$"
     fi
-done
+    mkdir -p "$crash_dir"
 
-if [ "$saved" -eq 0 ]; then
-    rmdir "$crash_dir" 2>/dev/null || true
-    exit 0
-fi
+    saved=0
+    for f in \
+        "${PSTORE_DIR}"/dmesg-ramoops-* \
+        "${PSTORE_DIR}"/console-ramoops-* \
+        "${PSTORE_DIR}"/pmsg-ramoops-* \
+        "${PSTORE_DIR}"/ftrace-ramoops-*
+    do
+        [ -f "$f" ] || continue
+        dest_file="${crash_dir}/$(basename -- "$f")"
+        if cp -- "$f" "$dest_file" && [ -f "$dest_file" ]; then
+            rm -f -- "$f" || log_msg "WARN: Failed to clear $f from pstore"
+            saved=$((saved + 1))
+        else
+            log_msg "WARN: Failed to archive $f to $dest_file; keeping pstore entry"
+        fi
+    done
 
-log_msg "Archived ${saved} pstore crash file(s) to ${crash_dir}"
+    if [ "$saved" -eq 0 ]; then
+        rmdir "$crash_dir" 2>/dev/null || true
+        exit 0
+    fi
 
-# Retain only the newest KEEP_MAX crash directories (chronological UTC names)
-dir_count=0
-for d in "${ARCHIVE_DIR}"/[0-9]*; do
-    [ -d "$d" ] || continue
-    dir_count=$((dir_count + 1))
-done
+    log_msg "Archived ${saved} pstore crash file(s) to ${crash_dir}"
 
-if [ "$dir_count" -gt "$KEEP_MAX" ]; then
-    to_remove=$((dir_count - KEEP_MAX))
-    removed=0
+    # Retain only the newest KEEP_MAX crash directories (chronological UTC names; never touches last-console)
+    dir_count=0
     for d in "${ARCHIVE_DIR}"/[0-9]*; do
         [ -d "$d" ] || continue
-        if [ "$removed" -ge "$to_remove" ]; then
-            break
-        fi
-        rm -rf -- "$d"
-        removed=$((removed + 1))
+        dir_count=$((dir_count + 1))
     done
+
+    if [ "$dir_count" -gt "$KEEP_MAX" ]; then
+        to_remove=$((dir_count - KEEP_MAX))
+        removed=0
+        for d in "${ARCHIVE_DIR}"/[0-9]*; do
+            [ -d "$d" ] || continue
+            if [ "$removed" -ge "$to_remove" ]; then
+                break
+            fi
+            rm -rf -- "$d"
+            removed=$((removed + 1))
+        done
+    fi
+else
+    # Warm-boot / hardware-watchdog reset without dmesg-ramoops-*:
+    # store in a single rotating last-console slot so routine reboots never evict real panic dumps.
+    mkdir -p "$ARCHIVE_DIR"
+    tmp_dir="${ARCHIVE_DIR}/.last-console.tmp.$$"
+    rm -rf -- "$tmp_dir"
+    mkdir -p "$tmp_dir"
+
+    saved=0
+    copied_list=""
+    for f in \
+        "${PSTORE_DIR}"/console-ramoops-* \
+        "${PSTORE_DIR}"/pmsg-ramoops-* \
+        "${PSTORE_DIR}"/ftrace-ramoops-*
+    do
+        [ -f "$f" ] || continue
+        dest_file="${tmp_dir}/$(basename -- "$f")"
+        if cp -- "$f" "$dest_file" && [ -f "$dest_file" ]; then
+            copied_list="${copied_list}${f}
+"
+            saved=$((saved + 1))
+        else
+            log_msg "WARN: Failed to copy $f to $dest_file; keeping pstore entry"
+        fi
+    done
+
+    if [ "$saved" -eq 0 ]; then
+        rm -rf -- "$tmp_dir"
+        exit 0
+    fi
+
+    printf '%s\n' "$ts" > "${tmp_dir}/captured-at.txt"
+    rm -rf -- "${ARCHIVE_DIR}/last-console"
+    mv -- "$tmp_dir" "${ARCHIVE_DIR}/last-console"
+
+    old_ifs="$IFS"
+    IFS='
+'
+    for f in $copied_list; do
+        [ -n "$f" ] || continue
+        rm -f -- "$f" || log_msg "WARN: Failed to clear $f from pstore"
+    done
+    IFS="$old_ifs"
+
+    log_msg "Saved ${saved} warm-boot/watchdog pstore console file(s) to ${ARCHIVE_DIR}/last-console"
 fi
 EOF
     chmod 0755 /usr/local/sbin/wdmch-pstore-save.sh

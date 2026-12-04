@@ -121,3 +121,28 @@ test('warns on zstd/lz4 ZRAM_ALGO unless kit manifest explicitly supports it and
   assert.equal(badAlgo.valid, false);
   assert.ok(badAlgo.errors.some((e) => e.code === 'invalid_zram_algo'));
 });
+
+test('warns when Alpine is selected with a dynamically linked glibc verona-tool', () => {
+  const sshKeyContent = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host';
+
+  const alpineDyn = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), DISTRO: 'alpine324' },
+    { sshKeyContent, veronaStatic: false }
+  );
+  assert.equal(alpineDyn.valid, true);
+  assert.ok(alpineDyn.warnings.some((w) => w.code === 'verona_dynamic_alpine_warn'));
+
+  const alpineStatic = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), DISTRO: 'alpine324' },
+    { sshKeyContent, veronaStatic: true }
+  );
+  assert.equal(alpineStatic.valid, true);
+  assert.ok(!alpineStatic.warnings.some((w) => w.code === 'verona_dynamic_alpine_warn'));
+
+  const debianDyn = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), DISTRO: 'debian13' },
+    { sshKeyContent, veronaStatic: false }
+  );
+  assert.equal(debianDyn.valid, true);
+  assert.ok(!debianDyn.warnings.some((w) => w.code === 'verona_dynamic_alpine_warn'));
+});

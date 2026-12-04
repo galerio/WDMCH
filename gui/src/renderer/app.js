@@ -200,8 +200,21 @@ function getSupportedZramAlgos() {
 
 function updateZramAlgoNote() {
   const noteEl = $('zram-algo-note');
-  if (!noteEl || !state.config) return;
+  if (!state.config) return;
   const supported = getSupportedZramAlgos();
+  const zstdOpt = document.querySelector('#cfg-zram-algo option[value="zstd"]');
+  if (zstdOpt) {
+    zstdOpt.textContent = supported.includes('zstd')
+      ? t('step3.advanced.zramAlgoSupported', { algo: 'zstd' })
+      : t('step3.advanced.zramAlgoZstd');
+  }
+  const lz4Opt = document.querySelector('#cfg-zram-algo option[value="lz4"]');
+  if (lz4Opt) {
+    lz4Opt.textContent = supported.includes('lz4')
+      ? t('step3.advanced.zramAlgoSupported', { algo: 'lz4' })
+      : t('step3.advanced.zramAlgoLz4');
+  }
+  if (!noteEl) return;
   const algo = state.config.ZRAM_ALGO;
   if (state.config.ENABLE_ZRAM === 'yes' && algo && !supported.includes(algo)) {
     const fallback = supported.includes('lzo-rle') ? 'lzo-rle' : supported[0];
@@ -980,6 +993,7 @@ async function startExecution(action) {
     $('exec-status-title').textContent = action === 'dry-run' ? t('step4.dryRunSuccessTitle') : t('step4.successTitle');
     state.kitStatus = await window.wdmch.kit.status();
     renderKitBar();
+    updateZramAlgoNote();
     if (action === 'dry-run') {
       state.dryRunPassedSignature = computeDryRunSignature();
     } else if (action === 'flash') {

@@ -466,6 +466,9 @@ function validateConfig(rawCfg, context = {}) {
       fallback: supportedZram.includes('lzo-rle') ? 'lzo-rle' : supportedZram[0],
     });
   }
+  if (cfg.DISTRO === 'alpine324' && context.veronaStatic === false) {
+    addWarn('DISTRO', 'verona_dynamic_alpine_warn');
+  }
   if (cfg.INSTALL_KOPIA === 'yes' && cfg.DISTRO === 'alpine324') {
     addWarn('INSTALL_KOPIA', 'kopia_debian_only_note');
   }

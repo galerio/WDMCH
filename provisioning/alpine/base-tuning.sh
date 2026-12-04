@@ -118,7 +118,7 @@ if [ "$ENABLE_ZRAM" = "yes" ]; then
     EFFECTIVE_ZRAM_ALGO="$(resolve_zram_algo "${ZRAM_ALGO:-lzo-rle}")"
     cat > /etc/conf.d/zram-init <<EOF
 load_on_start=yes
-unload_on_stop=yes
+unload_on_stop=no
 num_devices=1
 type0=swap
 flag0=
@@ -126,7 +126,10 @@ size0=${ZRAM_SIZE_MB}
 algo0=${EFFECTIVE_ZRAM_ALGO}
 EOF
     rc-update add zram-init boot || true
-    rc-service zram-init start || true
+    rc-service zram-init restart || rc-service zram-init start || true
+else
+    rc-update del zram-init boot 2>/dev/null || true
+    rc-service zram-init stop 2>/dev/null || true
 fi
 
 # 2. Kernel sysctl optimizations

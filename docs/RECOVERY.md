@@ -19,7 +19,7 @@ Our `sataboot-rootfs.bin` flashed to SATA includes an automatic fallback: if `LA
 
 ### Automatic `pstore` / `ramoops` Crash Logs (`/var/log/wdmch-pstore/`)
 
-Because `journald` defaults to volatile RAM storage (`JOURNALD_VOLATILE="yes"`), unexpected kernel panics or hardware watchdog resets are preserved across soft reboots by `ramoops` in RAM and archived automatically on the next boot by `wdmch-pstore-save.sh` under `/var/log/wdmch-pstore/<timestamp>/` (retaining the latest 10 crashes and clearing `/sys/fs/pstore` for future events). Note that `ramoops` does not survive a full DC power unplug before rebooting.
+Because `journald` defaults to volatile RAM storage (`JOURNALD_VOLATILE="yes"`), Debian's default `systemd-pstore.service` is masked and `wdmch-pstore-save.sh` archives `ramoops` records uniformly on both Debian and Alpine at boot (writing nothing on cold boots when `/sys/fs/pstore` is empty). Confirmed kernel panics (`dmesg-ramoops-*` plus matching console/pmsg/ftrace files) are preserved under `/var/log/wdmch-pstore/<timestamp>/` (retaining the latest 10 crashes), while routine warm reboots or hardware-watchdog resets without `dmesg-ramoops-*` rotate into a dedicated `/var/log/wdmch-pstore/last-console/` slot so normal reboots never overwrite old panic logs. Note that `ramoops` does not survive a full DC power unplug before rebooting.
 
 ## 3. Updating Linux 6.18 Kernel & Boot Slots Later (OTA or USB, Non-Destructive!)
 
