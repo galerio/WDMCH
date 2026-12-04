@@ -87,7 +87,7 @@ function getDefaultConfig() {
 
     ENABLE_ZRAM: 'yes',
     ZRAM_SIZE_MB: 512,
-    ZRAM_ALGO: 'zstd',
+    ZRAM_ALGO: 'lzo-rle',
     CPU_GOVERNOR: 'schedutil',
     JOURNALD_VOLATILE: 'yes',
     ENABLE_FSTRIM_TIMER: 'auto',
@@ -451,6 +451,20 @@ function validateConfig(rawCfg, context = {}) {
   // Stability warnings (never block unless invalid)
   if (cfg.ENABLE_ZRAM === 'no' && (swapGb === 0 || swapGb === null)) {
     addWarn('ENABLE_ZRAM', 'no_swap_no_zram');
+  }
+  const supportedZram =
+    Array.isArray(context.supportedZramAlgos) && context.supportedZramAlgos.length > 0
+      ? context.supportedZramAlgos
+      : ['lzo-rle', 'lzo'];
+  if (
+    cfg.ENABLE_ZRAM === 'yes' &&
+    ['zstd', 'lz4', 'lzo-rle'].includes(cfg.ZRAM_ALGO) &&
+    !supportedZram.includes(cfg.ZRAM_ALGO)
+  ) {
+    addWarn('ZRAM_ALGO', 'zram_algo_fallback_note', {
+      algo: cfg.ZRAM_ALGO,
+      fallback: supportedZram.includes('lzo-rle') ? 'lzo-rle' : supportedZram[0],
+    });
   }
   if (cfg.INSTALL_KOPIA === 'yes' && cfg.DISTRO === 'alpine324') {
     addWarn('INSTALL_KOPIA', 'kopia_debian_only_note');

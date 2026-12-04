@@ -30,7 +30,7 @@ wdmch_config_set_defaults() {
 
     ENABLE_ZRAM="yes"
     ZRAM_SIZE_MB=512
-    ZRAM_ALGO="zstd"
+    ZRAM_ALGO="lzo-rle"
     CPU_GOVERNOR="schedutil"
     JOURNALD_VOLATILE="yes"
     ENABLE_FSTRIM_TIMER="auto"
@@ -296,9 +296,9 @@ wdmch_config_validate() {
     fi
 
     case "$ZRAM_ALGO" in
-        zstd|lz4|lzo-rle) ;;
+        lzo-rle|zstd|lz4) ;;
         *)
-            printf 'ERROR: Invalid ZRAM_ALGO="%s" (allowed: zstd, lz4, lzo-rle)\n' "$ZRAM_ALGO" >&2
+            printf 'ERROR: Invalid ZRAM_ALGO="%s" (allowed: lzo-rle, zstd, lz4)\n' "$ZRAM_ALGO" >&2
             return 1
             ;;
     esac

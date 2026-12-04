@@ -64,7 +64,18 @@
       "tooltipAuto": "You do NOT need to pick a folder manually: by default the installer downloads and SHA-256 verifies the official archive automatically.",
       "tooltipHow": "Only use a local folder for offline installs or custom builds: extract wdmch-usb-kit-*.zip from GitHub Releases, or build it on Linux/WSL2 via `make build-usb`.",
       "tooltipReqs": "Required files in folder: sata.uImage, rescue.sata.dtb, exact 4,194,304-byte rescue.root.sata.cpio.gz_pad.img, SHA256SUMS, and payload/.",
-      "invalidFolder": "Selected folder is not a valid WDMCH kit (missing {file}). Keeping previous setting."
+      "invalidFolder": "Selected folder is not a valid WDMCH kit (missing {file}). Keeping previous setting.",
+      "metaHeading": "Detected Local Kit Details (manifest.json)",
+      "metaKernel": "Kernel",
+      "metaVerona": "verona-tool",
+      "metaRootfs": "OS Images",
+      "metaZram": "ZRAM Algorithms",
+      "metaStatic": "static ELF",
+      "metaDynamic": "dynamic (glibc)",
+      "metaUnknown": "unknown linking",
+      "metaNone": "none",
+      "metaNoManifest": "manifest.json missing or unreadable; showing binary inspection only.",
+      "metaNotDownloaded": "No local kit cached yet. Details from manifest.json will appear here once downloaded or selected."
     }
   },
   "step2": {
@@ -203,6 +214,10 @@
       "zramEnable": "Enable ZRAM compressed RAM swap",
       "zramSize": "ZRAM Size (MiB)",
       "zramAlgo": "ZRAM Compression",
+      "zramAlgoLzoRle": "lzo-rle (Recommended · 6.18.59 stock)",
+      "zramAlgoZstd": "zstd (Custom kernel only)",
+      "zramAlgoLz4": "lz4 (Custom kernel only)",
+      "zramAlgoFallbackHint": "{algo} is not compiled in this kit's stock kernel; first-boot will automatically fall back to {fallback}.",
       "cpuGov": "CPU Governor (G2227 DVFS 600–1400 MHz)",
       "journald": "Keep logs in RAM (volatile journald, cuts SSD writes)",
       "watchdog": "Hardware Watchdog (15s auto-recovery)",
@@ -312,6 +327,7 @@
     "invalid_static_dns": "DNS servers must be space-separated valid IPv4 addresses.",
     "invalid_zram_size": "ZRAM size must be between 64 and 2048 MiB.",
     "invalid_zram_algo": "Invalid ZRAM compression algorithm.",
+    "zram_algo_fallback_note": "ZRAM algorithm \"{algo}\" is not enabled in the selected kit's kernel; first-boot provisioning will automatically fall back to \"{fallback}\".",
     "invalid_governor": "Invalid CPU frequency governor.",
     "invalid_container_runtime": "Invalid container runtime.",
     "invalid_filesharing": "Invalid file sharing service.",

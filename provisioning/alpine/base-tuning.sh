@@ -1,8 +1,6 @@
 #!/bin/sh
 # Base hardware, storage (SSD/HDD), RAM, and OpenRC tuning for Alpine 3.24 on WDMCH 6.18.
 set -eu
-# shellcheck disable=SC1091
-. /etc/wdmch-firstboot.conf
 
 detect_root_disk() {
     root_src="$(awk '$2 == "/" && $1 ~ /^\/dev\// { print $1; exit }' /proc/mounts 2>/dev/null || true)"
@@ -50,12 +48,74 @@ minutes_to_hdparm_s() {
     fi
 }
 
+resolve_zram_algo() {
+    _rz_req="${1:-lzo-rle}"
+    _rz_comp_file="${2:-${WDMCH_ZRAM_COMP_FILE:-/sys/block/zram0/comp_algorithm}}"
+
+    if [ ! -r "$_rz_comp_file" ] && [ "$_rz_comp_file" = "/sys/block/zram0/comp_algorithm" ]; then
+        modprobe zram 2>/dev/null || true
+    fi
+
+    if [ ! -r "$_rz_comp_file" ]; then
+        printf '%s' "$_rz_req"
+        return 0
+    fi
+
+    _rz_raw="$(tr -d '[]' < "$_rz_comp_file" 2>/dev/null || true)"
+    _rz_found=0
+    _rz_has_lzo_rle=0
+    _rz_first=""
+    _rz_avail_list=""
+
+    for _rz_tok in $_rz_raw; do
+        [ -n "$_rz_tok" ] || continue
+        [ -z "$_rz_first" ] && _rz_first="$_rz_tok"
+        if [ -z "$_rz_avail_list" ]; then
+            _rz_avail_list="$_rz_tok"
+        else
+            _rz_avail_list="${_rz_avail_list} ${_rz_tok}"
+        fi
+        if [ "$_rz_tok" = "$_rz_req" ]; then
+            _rz_found=1
+        fi
+        if [ "$_rz_tok" = "lzo-rle" ]; then
+            _rz_has_lzo_rle=1
+        fi
+    done
+
+    if [ "$_rz_found" -eq 1 ]; then
+        printf '%s' "$_rz_req"
+        return 0
+    fi
+
+    if [ "$_rz_has_lzo_rle" -eq 1 ]; then
+        _rz_fallback="lzo-rle"
+    elif [ -n "$_rz_first" ]; then
+        _rz_fallback="$_rz_first"
+    else
+        _rz_fallback="$_rz_req"
+    fi
+
+    printf '[base-tuning] WARN: ZRAM_ALGO=%s is not supported by active kernel (available: %s); falling back to %s\n' \
+        "$_rz_req" "${_rz_avail_list:-none}" "$_rz_fallback" >&2
+    printf '%s' "$_rz_fallback"
+}
+
+if [ "${WDMCH_BASE_TUNING_LIB_ONLY:-0}" = "1" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
+# shellcheck disable=SC1091
+. /etc/wdmch-firstboot.conf
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 EFFECTIVE_DISK_TYPE="$(resolve_runtime_disk_type)"
 printf '[base-tuning] Runtime disk profile: %s (config DISK_TYPE=%s)\n' \
     "$EFFECTIVE_DISK_TYPE" "${DISK_TYPE:-auto}"
 
-# 1. ZRAM compressed RAM swap (OpenRC zram-init)
+# 1. ZRAM compressed RAM swap (OpenRC zram-init, auto-validated against active kernel)
 if [ "$ENABLE_ZRAM" = "yes" ]; then
+    EFFECTIVE_ZRAM_ALGO="$(resolve_zram_algo "${ZRAM_ALGO:-lzo-rle}")"
     cat > /etc/conf.d/zram-init <<EOF
 load_on_start=yes
 unload_on_stop=yes
@@ -63,7 +123,7 @@ num_devices=1
 type0=swap
 flag0=
 size0=${ZRAM_SIZE_MB}
-algo0=${ZRAM_ALGO}
+algo0=${EFFECTIVE_ZRAM_ALGO}
 EOF
     rc-update add zram-init boot || true
     rc-service zram-init start || true
@@ -138,4 +198,18 @@ EOF
         printf '[base-tuning] Ignoring HDD_SPINDOWN_MINUTES=%s on non-rotational SSD\n' \
             "$HDD_SPINDOWN_MINUTES"
     fi
+fi
+
+# 6. Automatic pstore / ramoops crash log archiving
+if [ "${ENABLE_PSTORE_SAVE:-yes}" = "yes" ]; then
+    # shellcheck source=provisioning/pstore-save-common.sh
+    # shellcheck disable=SC1091
+    . "${SCRIPT_DIR}/../pstore-save-common.sh"
+    wdmch_install_pstore_save_helper
+    cat > /etc/local.d/15-wdmch-pstore-save.start <<'EOF'
+#!/bin/sh
+/usr/local/sbin/wdmch-pstore-save.sh || true
+EOF
+    chmod 0755 /etc/local.d/15-wdmch-pstore-save.start
+    /etc/local.d/15-wdmch-pstore-save.start || true
 fi

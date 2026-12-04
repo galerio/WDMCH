@@ -8,8 +8,46 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=config/sources.lock.env
 . "${REPO_ROOT}/config/sources.lock.env"
+# shellcheck source=builder/lib-verona-check.sh
+. "${SCRIPT_DIR}/lib-verona-check.sh"
 
-BUILD_DIR="${1:-${REPO_ROOT}/build}"
+ALLOW_GLIBC_VERONA="${ALLOW_GLIBC_VERONA:-0}"
+POS_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --allow-glibc-verona)
+            ALLOW_GLIBC_VERONA=1
+            shift
+            ;;
+        --)
+            shift
+            while [ $# -gt 0 ]; do
+                POS_ARGS+=("$1")
+                shift
+            done
+            ;;
+        -*)
+            printf 'ERROR: Unknown option: %s\n' "$1" >&2
+            exit 1
+            ;;
+        *)
+            POS_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+BUILD_DIR="${REPO_ROOT}/build"
+if [ ${#POS_ARGS[@]} -ge 1 ]; then
+    BUILD_DIR="${POS_ARGS[0]}"
+fi
+
+if ! command -v go >/dev/null 2>&1 && [ "$ALLOW_GLIBC_VERONA" != "1" ]; then
+    printf 'ERROR: Go toolchain (go) not found; prebuilt verona-tool requires glibc >= 2.34 and will fail on Alpine Linux (musl) and BusyBox rescue.\n' >&2
+    printf 'Install Go (e.g. apt install golang-go) to build a static ARM64 binary, or pass --allow-glibc-verona (ALLOW_GLIBC_VERONA=1) for Debian-only local builds.\n' >&2
+    exit 1
+fi
+
 mkdir -p "$BUILD_DIR"
 BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
 UPSTREAM_DIR="${BUILD_DIR}/upstream"
@@ -72,10 +110,19 @@ if command -v go >/dev/null 2>&1; then
         CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o "$VERONA_OUT" ./cmd/verona-tool
     )
     chmod +x "$VERONA_OUT"
+    verona_linking="$(wdmch_verona_linking "$VERONA_OUT")"
+    if [ "$verona_linking" != "static" ]; then
+        printf 'ERROR: Built verona-tool is %s (expected static ELF binary for Alpine/BusyBox compatibility).\n' "$verona_linking" >&2
+        exit 1
+    fi
 else
-    printf '[fetch] Go toolchain not found; falling back to pinned prebuilt verona-tool (glibc >= 2.34).\n'
+    printf '[fetch] WARN: --allow-glibc-verona set without Go; falling back to prebuilt verona-tool (glibc >= 2.34, NOT compatible with Alpine musl).\n' >&2
     fetch_verified "$VERONA_PREBUILT_URL" "$VERONA_PREBUILT_SHA256" "$VERONA_OUT"
     chmod +x "$VERONA_OUT"
+    verona_linking="$(wdmch_verona_linking "$VERONA_OUT")"
+    if [ "$verona_linking" = "dynamic" ]; then
+        printf '[fetch] Verified prebuilt verona-tool is dynamically linked (%s); Debian-only.\n' "$verona_linking"
+    fi
 fi
 
 printf '[fetch] All upstream assets verified in %s\n' "$UPSTREAM_DIR"

@@ -8,6 +8,143 @@ const AdmZip = require('adm-zip');
 
 const EXPECTED_RESCUE_SIZE = 4194304;
 const DEFAULT_REPO = 'galerio/WDMCH';
+const DEFAULT_STOCK_ZRAM_ALGOS = ['lzo-rle', 'lzo'];
+
+function detectElfLinking(filePath) {
+  const unknown = { isElf: false, linking: 'unknown', arch: null };
+  if (!filePath || !fs.existsSync(filePath)) {
+    return unknown;
+  }
+  let fd;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 52) {
+      return unknown;
+    }
+    fd = fs.openSync(filePath, 'r');
+    const ehdr = Buffer.alloc(64);
+    const bytesRead = fs.readSync(fd, ehdr, 0, 64, 0);
+    if (bytesRead < 52 || ehdr[0] !== 0x7f || ehdr[1] !== 0x45 || ehdr[2] !== 0x4c || ehdr[3] !== 0x46) {
+      return unknown;
+    }
+    const eiClass = ehdr[4];
+    const eiData = ehdr[5];
+    if ((eiClass !== 1 && eiClass !== 2) || (eiData !== 1 && eiData !== 2)) {
+      return unknown;
+    }
+    const le = eiData === 1;
+    const readU16 = (buf, off) => (le ? buf.readUInt16LE(off) : buf.readUInt16BE(off));
+    const readU32 = (buf, off) => (le ? buf.readUInt32LE(off) : buf.readUInt32BE(off));
+    const readU64 = (buf, off) => (le ? Number(buf.readBigUInt64LE(off)) : Number(buf.readBigUInt64BE(off)));
+
+    const eMachine = readU16(ehdr, 18);
+    const archMap = { 183: 'arm64', 62: 'x86_64', 40: 'arm' };
+    const arch = archMap[eMachine] || null;
+
+    let ePhoff;
+    let ePhentsize;
+    let ePhnum;
+    if (eiClass === 2) {
+      if (bytesRead < 64) return unknown;
+      ePhoff = readU64(ehdr, 32);
+      ePhentsize = readU16(ehdr, 54);
+      ePhnum = readU16(ehdr, 56);
+    } else {
+      ePhoff = readU32(ehdr, 28);
+      ePhentsize = readU16(ehdr, 42);
+      ePhnum = readU16(ehdr, 44);
+    }
+
+    if (ePhnum === 0 || ePhentsize < 4 || !Number.isSafeInteger(ePhoff) || ePhoff < 0) {
+      return { isElf: true, linking: 'static', arch };
+    }
+
+    const maxHeaders = Math.min(ePhnum, 64);
+    const phBuf = Buffer.alloc(ePhentsize);
+    for (let i = 0; i < maxHeaders; i += 1) {
+      const offset = ePhoff + i * ePhentsize;
+      if (offset + 4 > stat.size) break;
+      const n = fs.readSync(fd, phBuf, 0, ePhentsize, offset);
+      if (n < 4) break;
+      const pType = readU32(phBuf, 0);
+      if (pType === 3) {
+        return { isElf: true, linking: 'dynamic', arch };
+      }
+    }
+    return { isElf: true, linking: 'static', arch };
+  } catch {
+    return unknown;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error
+      }
+    }
+  }
+}
+
+function summarizeKitMetadata({ manifest = null, hasDebian13 = false, hasAlpine324 = false, veronaElf = null } = {}) {
+  const hasManifest = Boolean(manifest && typeof manifest === 'object');
+  const kernelTag = hasManifest && manifest.kernel_tag ? String(manifest.kernel_tag) : null;
+  const kernelRelease =
+    hasManifest && manifest.kernel_release
+      ? String(manifest.kernel_release)
+      : kernelTag
+        ? kernelTag.replace(/^v/, '')
+        : null;
+  const kernelCommitShort = hasManifest && manifest.kernel_commit ? String(manifest.kernel_commit).slice(0, 12) : null;
+  const veronaTag = hasManifest && manifest.verona_tag ? String(manifest.verona_tag) : null;
+
+  let veronaLinking = 'unknown';
+  if (veronaElf?.isElf && (veronaElf.linking === 'static' || veronaElf.linking === 'dynamic')) {
+    veronaLinking = veronaElf.linking;
+  } else if (hasManifest && manifest.verona_linking) {
+    veronaLinking = String(manifest.verona_linking);
+  } else if (hasManifest && typeof manifest.verona_static === 'boolean') {
+    veronaLinking = manifest.verona_static ? 'static' : 'dynamic';
+  }
+
+  const veronaStatic =
+    veronaLinking === 'static'
+      ? true
+      : veronaLinking === 'dynamic'
+        ? false
+        : hasManifest && typeof manifest.verona_static === 'boolean'
+          ? manifest.verona_static
+          : null;
+  const veronaArch = veronaElf?.arch || (hasManifest && manifest.verona_arch ? String(manifest.verona_arch) : null);
+
+  const debianSuite = hasDebian13 ? (hasManifest && manifest.debian_suite ? String(manifest.debian_suite) : 'trixie') : null;
+  const alpineRelease = hasAlpine324
+    ? hasManifest && manifest.alpine_release
+      ? String(manifest.alpine_release)
+      : '3.24'
+    : null;
+
+  const zramAlgorithmsExplicit = Boolean(
+    hasManifest && Array.isArray(manifest.zram_algorithms) && manifest.zram_algorithms.length > 0
+  );
+  const zramAlgorithms = zramAlgorithmsExplicit
+    ? manifest.zram_algorithms.map((a) => String(a))
+    : [...DEFAULT_STOCK_ZRAM_ALGOS];
+
+  return {
+    hasManifest,
+    kernelTag,
+    kernelRelease,
+    kernelCommitShort,
+    veronaTag,
+    veronaArch,
+    veronaLinking,
+    veronaStatic,
+    debianSuite,
+    alpineRelease,
+    zramAlgorithms,
+    zramAlgorithmsExplicit,
+  };
+}
 
 function inspectKit(kitDir) {
   if (!kitDir || !fs.existsSync(kitDir)) {
@@ -43,12 +180,23 @@ function inspectKit(kitDir) {
     }
   }
 
+  const hasDebian13 = fs.existsSync(path.join(kitDir, 'payload/rootfs/debian13-arm64.tar.xz'));
+  const hasAlpine324 = fs.existsSync(path.join(kitDir, 'payload/rootfs/alpine324-arm64.tar.xz'));
+  const veronaElf = detectElfLinking(path.join(kitDir, 'payload', 'verona-tool'));
+  const kitMeta = summarizeKitMetadata({
+    manifest,
+    hasDebian13,
+    hasAlpine324,
+    veronaElf,
+  });
+
   return {
     ready: true,
     kitDir,
     manifest,
-    hasDebian13: fs.existsSync(path.join(kitDir, 'payload/rootfs/debian13-arm64.tar.xz')),
-    hasAlpine324: fs.existsSync(path.join(kitDir, 'payload/rootfs/alpine324-arm64.tar.xz')),
+    hasDebian13,
+    hasAlpine324,
+    kitMeta,
   };
 }
 
@@ -246,6 +394,9 @@ async function ensureKit({ destDir, tag = '', repo = DEFAULT_REPO, onProgress = 
 module.exports = {
   EXPECTED_RESCUE_SIZE,
   DEFAULT_REPO,
+  DEFAULT_STOCK_ZRAM_ALGOS,
+  detectElfLinking,
+  summarizeKitMetadata,
   inspectKit,
   ensureKit,
   verifySha256SumsFile,

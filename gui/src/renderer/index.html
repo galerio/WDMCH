@@ -100,6 +100,7 @@
                     <p data-i18n="step1.kitBar.tooltipWhat"></p>
                     <p data-i18n="step1.kitBar.tooltipHow"></p>
                     <p class="muted" data-i18n="step1.kitBar.tooltipReqs"></p>
+                    <div id="kit-manifest-details" class="kit-meta-box"></div>
                   </div>
                 </div>
               </div>
@@ -439,10 +440,11 @@
                 <div class="field">
                   <label for="cfg-zram-algo" data-i18n="step3.advanced.zramAlgo"></label>
                   <select id="cfg-zram-algo">
-                    <option value="zstd">zstd</option>
-                    <option value="lz4">lz4</option>
-                    <option value="lzo-rle">lzo-rle</option>
+                    <option value="lzo-rle" data-i18n="step3.advanced.zramAlgoLzoRle">lzo-rle</option>
+                    <option value="zstd" data-i18n="step3.advanced.zramAlgoZstd">zstd</option>
+                    <option value="lz4" data-i18n="step3.advanced.zramAlgoLz4">lz4</option>
                   </select>
+                  <div id="zram-algo-note" class="field-hint warn-hint hidden"></div>
                 </div>
                 <div class="field">
                   <label for="cfg-governor" data-i18n="step3.advanced.cpuGov"></label>

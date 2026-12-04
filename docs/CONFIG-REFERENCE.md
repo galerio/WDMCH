@@ -41,12 +41,12 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 |---|---|---|---|
 | `ENABLE_ZRAM` | `yes`, `no` | `yes` | Enable compressed RAM swap |
 | `ZRAM_SIZE_MB` | `64..2048` | `512` | ZRAM uncompressed target size in MiB |
-| `ZRAM_ALGO` | `zstd`, `lz4`, `lzo-rle` | `zstd` | ZRAM compression algorithm |
+| `ZRAM_ALGO` | `lzo-rle`, `zstd`, `lz4` | `lzo-rle` | ZRAM compression algorithm (`lzo-rle` is compiled in stock `v6.18.59`; `zstd`/`lz4` auto-fallback to `lzo-rle` at runtime if unsupported) |
 | `CPU_GOVERNOR` | `schedutil`, `ondemand`, `powersave`, `performance` | `schedutil` | CPU frequency scaling governor (600–1400 MHz via G2227 PMIC) |
 | `JOURNALD_VOLATILE` | `yes`, `no` | `yes` | Keep `systemd-journald` strictly in RAM (max 16 MiB; cuts SSD writes & HDD wakeups) |
 | `ENABLE_FSTRIM_TIMER` | `auto`, `yes`, `no` | `auto` | Weekly periodic `fstrim` (`auto` = enabled on SSD, skipped on mechanical HDD at runtime) |
 | `HDD_SPINDOWN_MINUTES` | integer `0..330` | `0` | Optional mechanical HDD standby timeout in minutes via `hdparm -S` (`0` = disabled; ignored on SSD) |
-| `ENABLE_WATCHDOG` | `yes`, `no` | `yes` | Hardware watchdog daemon (15 s timeout) |
+| `ENABLE_WATCHDOG` | `yes`, `no` | `yes` | Hardware watchdog (15 s timeout; native `systemd` on Debian, BusyBox OpenRC on Alpine) |
 | `CONTAINER_RUNTIME` | `docker`, `podman`, `none` | `docker` | Container runtime installed on first boot |
 | `FILESHARING` | `none`, `ksmbd`, `samba` | `none` | In-kernel SMB3 (`ksmbd`, ~5 MiB RAM) or native `samba` |
 | `INSTALL_KOPIA` | `yes`, `no` | `no` | Install Kopia CLI (Debian official repo) |

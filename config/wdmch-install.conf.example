@@ -95,9 +95,11 @@ ENABLE_FIREWALL="yes"
 
 # --- Hardware & Performance Tuning (Kernel 6.18 LTS) ---
 # Compressed RAM swap (strongly recommended on 1 GiB RAM + SSD).
+# Stock symops/monarch-6.18 v6.18.59 compiles lzo-rle/lzo only; zstd and lz4
+# are also accepted (for custom kernels) and fall back to lzo-rle at boot if unsupported.
 ENABLE_ZRAM="yes"
 ZRAM_SIZE_MB=512
-ZRAM_ALGO="zstd"
+ZRAM_ALGO="lzo-rle"
 
 # CPU frequency scaling governor (G2227 PMIC DVFS: 600..1400 MHz):
 # schedutil | ondemand | powersave | performance

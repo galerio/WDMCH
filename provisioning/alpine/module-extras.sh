@@ -13,3 +13,16 @@ if [ -n "$pkgs" ]; then
     # shellcheck disable=SC2086
     apk add --no-cache $pkgs
 fi
+
+# BusyBox OpenRC hardware watchdog (RTD119x/129x /dev/watchdog)
+if [ "${ENABLE_WATCHDOG:-yes}" = "yes" ]; then
+    mkdir -p /etc/conf.d
+    cat > /etc/conf.d/watchdog <<'EOF'
+# RTD119x/129x hardware watchdog (15s timeout, 5s keepalive interval)
+WATCHDOG_OPTS="-T 15 -t 5 /dev/watchdog"
+EOF
+    if [ -e /etc/init.d/watchdog ]; then
+        rc-update add watchdog default || true
+        rc-service watchdog start || true
+    fi
+fi

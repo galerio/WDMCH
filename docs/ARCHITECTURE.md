@@ -58,3 +58,13 @@ Partitions `p1..p18` occupy **LBA 34 through 499,711** (exactly **244 MiB**, end
 In `symops/monarch-6.18`, the four PMIC drivers (`pinctrl-single`, `i2c-rtk`, `g2227-mfd`, `g2227-regulator`) are intentionally compiled as **kernel modules** (building them in triggers an idle-loop layout regression on CPU0). Both our Debian (`systemd-modules-load`) and Alpine (`eudev` + `/etc/modules`) rootfs configurations load them automatically during boot so that:
 - `cpufreq-dt` activates all 5 WD voltage/frequency OPPs (`600–1400 MHz`), and
 - `poweroff` cuts all PMIC power rails cleanly (`0 W`).
+
+## Static `verona-tool` Build (`CGO_ENABLED=0`)
+
+`symops/verona-tool` upstream GitHub Release binaries are dynamically linked against `glibc >= 2.34`, which cannot execute on **Alpine Linux (`musl`)** or BusyBox rescue environments. Therefore, `builder/fetch-upstream.sh` compiles `verona-tool` with `CGO_ENABLED=0` from the pinned commit, and both `fetch-upstream.sh` and `builder/assemble-usb-tree.sh` verify static ELF linkage and block `glibc` fallbacks on Alpine kits unless `--allow-glibc-verona` is explicitly passed for Debian-only local builds.
+
+## Watchdog, ZRAM & `pstore` Crash Resilience
+
+- **Hardware watchdog (`ENABLE_WATCHDOG="yes"`)**: Debian 13 uses `systemd`'s native kernel watchdog integration (`/etc/systemd/system.conf.d/99-wdmch-watchdog.conf`, `RuntimeWatchdogSec=15s`, `RebootWatchdogSec=2min`) with zero extra daemon memory overhead; Alpine Linux configures BusyBox OpenRC `watchdog` (`/etc/conf.d/watchdog`).
+- **ZRAM swap (`ZRAM_ALGO="lzo-rle"`)**: defaults to `lzo-rle` (compiled in `symops/monarch-6.18 v6.18.59`), while `base-tuning.sh` probes `/sys/block/zram0/comp_algorithm` at first boot and automatically falls back to `lzo-rle` if `zstd`/`lz4` is requested on a kernel without those backends.
+- **`ramoops` / `pstore` crash archiving**: because `journald` stays volatile in RAM (`JOURNALD_VOLATILE="yes"`), `wdmch-pstore-save.sh` checks `/sys/fs/pstore` at boot (writing nothing when empty), archives any `*-ramoops-*` kernel panic or watchdog crash logs to `/var/log/wdmch-pstore/` (keeping the latest 10), and clears the RAM buffer.

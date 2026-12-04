@@ -6,7 +6,6 @@ set -eu
 
 pkgs=""
 [ "$INSTALL_SMARTMONTOOLS" = "yes" ] && pkgs="$pkgs smartmontools"
-[ "$ENABLE_WATCHDOG" = "yes" ]       && pkgs="$pkgs watchdog"
 [ "$INSTALL_WIREGUARD" = "yes" ]     && pkgs="$pkgs wireguard-tools"
 [ "$INSTALL_NUT_CLIENT" = "yes" ]    && pkgs="$pkgs nut-client"
 
@@ -15,13 +14,13 @@ if [ -n "$pkgs" ]; then
     apt-get install -y $pkgs
 fi
 
+# Native systemd hardware watchdog (RTD119x/129x /dev/watchdog, no extra daemon needed)
 if [ "$ENABLE_WATCHDOG" = "yes" ]; then
-    cat > /etc/watchdog.conf <<'EOF'
-watchdog-device = /dev/watchdog
-watchdog-timeout = 15
-interval = 5
-realtime = yes
-priority = 1
+    mkdir -p /etc/systemd/system.conf.d
+    cat > /etc/systemd/system.conf.d/99-wdmch-watchdog.conf <<'EOF'
+[Manager]
+RuntimeWatchdogSec=15s
+RebootWatchdogSec=2min
 EOF
-    systemctl enable --now watchdog.service || true
+    systemctl daemon-reexec || true
 fi

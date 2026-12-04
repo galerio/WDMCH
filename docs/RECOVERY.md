@@ -10,9 +10,16 @@ The WDMCH U-Boot bootloader always supports USB rescue boot without touching you
 4. Keep holding for ~5–10 seconds until the front LED starts blinking, then release.
 5. Connect via `telnet <dhcp-ip>` (fallback IP `192.168.1.222` if DHCP is unavailable).
 
+> [!NOTE]
+> **`poweroff` vs `halt` in the minimal rescue shell**: Inside both the USB rescue initrd and the SATA fallback rescue shell, the four G2227 PMIC kernel modules are not loaded (keeping the rescue image under the 4 MiB limit) and blob-free boot leaves `AFW` disabled. Consequently, `poweroff` from the rescue shell performs a clean Linux **`halt`** (syncing disks and halting the CPU while the board stays powered until you unplug power). Use `reboot -f` to restart after finishing rescue tasks. Once booted into the full Debian 13 or Alpine 3.24 OS, `poweroff` cuts all PMIC rails cleanly to **0 W**.
+
 ## 2. Automatic SATA Initrd Network Rescue Fallback
 
 Our `sataboot-rootfs.bin` flashed to SATA includes an automatic fallback: if `LABEL=WDMCH_ROOT` cannot be found or mounted (e.g. corrupted filesystem or broken `/sbin/init`), the initrd automatically brings up `eth0` via DHCP (fallback `192.168.1.222`) and launches a rescue telnet shell — even with no USB stick attached.
+
+### Automatic `pstore` / `ramoops` Crash Logs (`/var/log/wdmch-pstore/`)
+
+Because `journald` defaults to volatile RAM storage (`JOURNALD_VOLATILE="yes"`), unexpected kernel panics or hardware watchdog resets are preserved across soft reboots by `ramoops` in RAM and archived automatically on the next boot by `wdmch-pstore-save.sh` under `/var/log/wdmch-pstore/<timestamp>/` (retaining the latest 10 crashes and clearing `/sys/fs/pstore` for future events). Note that `ramoops` does not survive a full DC power unplug before rebooting.
 
 ## 3. Updating Linux 6.18 Kernel & Boot Slots Later (OTA or USB, Non-Destructive!)
 

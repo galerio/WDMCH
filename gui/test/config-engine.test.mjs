@@ -19,7 +19,9 @@ test('parses official wdmch-install.conf.example cleanly', () => {
   assert.equal(parsed.ROOT_SIZE_GB, 20);
   assert.equal(parsed.DATA_SIZE_GB, 'auto');
   assert.equal(parsed.OVERPROVISION_PCT, 'auto');
+  assert.equal(parsed.ZRAM_ALGO, 'lzo-rle');
   assert.equal(parsed.ENABLE_USB_AUTOMOUNT, 'no');
+  assert.equal(configEngine.getDefaultConfig().ZRAM_ALGO, 'lzo-rle');
 });
 
 test('handles CRLF line endings and round-trip serialization', () => {
@@ -86,4 +88,36 @@ test('validates static IPv4 CIDR and emits stability warnings when appropriate',
   assert.ok(res.errors.some((e) => e.code === 'invalid_static_ip'));
   assert.ok(res.errors.some((e) => e.code === 'invalid_static_gw'));
   assert.ok(res.warnings.some((w) => w.code === 'no_swap_no_zram'));
+});
+
+test('warns on zstd/lz4 ZRAM_ALGO unless kit manifest explicitly supports it and rejects unknown algo', () => {
+  const sshKeyContent = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host';
+
+  const stockZstd = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), ZRAM_ALGO: 'zstd' },
+    { sshKeyContent }
+  );
+  assert.equal(stockZstd.valid, true);
+  assert.ok(stockZstd.warnings.some((w) => w.code === 'zram_algo_fallback_note'));
+
+  const stockLz4 = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), ZRAM_ALGO: 'lz4' },
+    { sshKeyContent }
+  );
+  assert.equal(stockLz4.valid, true);
+  assert.ok(stockLz4.warnings.some((w) => w.code === 'zram_algo_fallback_note'));
+
+  const customZstd = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), ZRAM_ALGO: 'zstd' },
+    { sshKeyContent, supportedZramAlgos: ['lzo-rle', 'lzo', 'lz4', 'zstd'] }
+  );
+  assert.equal(customZstd.valid, true);
+  assert.ok(!customZstd.warnings.some((w) => w.code === 'zram_algo_fallback_note'));
+
+  const badAlgo = configEngine.validateConfig(
+    { ...configEngine.getDefaultConfig(), ZRAM_ALGO: 'gzip' },
+    { sshKeyContent }
+  );
+  assert.equal(badAlgo.valid, false);
+  assert.ok(badAlgo.errors.some((e) => e.code === 'invalid_zram_algo'));
 });

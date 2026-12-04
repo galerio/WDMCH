@@ -211,9 +211,9 @@ jobs:
             - **100% blob-free clean-room boot metadata** (`FW_TABLE` + `CONFIG` FAT32 + open-source GOLD rescue slots)
             - **`sataboot-rootfs.bin`** (mounts `LABEL=WDMCH_ROOT`, 25 s HDD spin-up window, automatic network rescue fallback)
             - **`rescue.root.sata.cpio.gz_pad.img`** (4,194,304-byte USB rescue installer)
-            - **Static ARM64 `verona-tool`** (`symops/verona-tool` `v1.0`)
+            - **Static ARM64 `verona-tool`** (`symops/verona-tool` `v1.0`, verified static ELF for Debian & Alpine `musl`)
             - **Minimal ARM64 rootfs tarballs**: **Debian 13 (Trixie)** & **Alpine Linux 3.24**
-            - **Adaptive SSD/HDD provisioning scripts** (first-boot modular setup over Internet)
+            - **Adaptive SSD/HDD provisioning scripts** (`lzo-rle` ZRAM with runtime fallback, native `systemd` / BusyBox watchdog, `pstore`/`ramoops` crash log archiving, and modular first-boot setup)
 
             ### Quick Usage
             Launch the **WDMCH Installer** desktop app, or run `builder/flash-disk-direct.sh` (or `.ps1`) / `builder/prepare-usb.sh` (or `.ps1` / `-macos.sh`) from CLI. See [README.md](README.md) and [docs/HARDWARE-REQUIREMENTS.md](docs/HARDWARE-REQUIREMENTS.md).

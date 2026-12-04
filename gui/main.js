@@ -291,12 +291,14 @@ function setupIpc() {
   });
 
   ipcMain.handle('config:getDefaults', () => configEngine.getDefaultConfig());
-  ipcMain.handle('config:validate', (_ev, { config, sshKeyContent }) =>
-    configEngine.validateConfig(config, {
+  ipcMain.handle('config:validate', (_ev, { config, sshKeyContent }) => {
+    const kitStatus = kitManager.inspectKit(getPaths().kitDir);
+    return configEngine.validateConfig(config, {
       hasSshKey: Boolean(sshKeyContent && sshKeyContent.trim()),
       sshKeyContent: sshKeyContent || '',
-    })
-  );
+      supportedZramAlgos: kitStatus.ready ? kitStatus.kitMeta?.zramAlgorithms : undefined,
+    });
+  });
   ipcMain.handle('config:serialize', (_ev, config) => configEngine.serializeConfig(config));
 
   ipcMain.handle('config:importFile', async () => {

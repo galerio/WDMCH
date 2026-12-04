@@ -8,10 +8,41 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=config/sources.lock.env
 . "${REPO_ROOT}/config/sources.lock.env"
+# shellcheck source=builder/lib-verona-check.sh
+. "${SCRIPT_DIR}/lib-verona-check.sh"
 
-BUILD_DIR="${1:-${REPO_ROOT}/build}"
-DIST_DIR="${2:-${REPO_ROOT}/dist}"
-VENDOR_DIR="${3:-${REPO_ROOT}/vendor-blobs}"
+ALLOW_GLIBC_VERONA="${ALLOW_GLIBC_VERONA:-0}"
+POS_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --allow-glibc-verona)
+            ALLOW_GLIBC_VERONA=1
+            shift
+            ;;
+        --)
+            shift
+            while [ $# -gt 0 ]; do
+                POS_ARGS+=("$1")
+                shift
+            done
+            ;;
+        -*)
+            printf 'ERROR: Unknown option: %s\n' "$1" >&2
+            exit 1
+            ;;
+        *)
+            POS_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+BUILD_DIR="${REPO_ROOT}/build"
+DIST_DIR="${REPO_ROOT}/dist"
+VENDOR_DIR="${REPO_ROOT}/vendor-blobs"
+if [ ${#POS_ARGS[@]} -ge 1 ]; then BUILD_DIR="${POS_ARGS[0]}"; fi
+if [ ${#POS_ARGS[@]} -ge 2 ]; then DIST_DIR="${POS_ARGS[1]}"; fi
+if [ ${#POS_ARGS[@]} -ge 3 ]; then VENDOR_DIR="${POS_ARGS[2]}"; fi
 
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
 BUILD_DIR="$(cd -- "$BUILD_DIR" && pwd)"
@@ -73,6 +104,30 @@ EOF
     printf '[assemble] 100%% blob-free USB tree assembled (clean-boot included).\n'
 fi
 
+# Verify verona-tool ELF static linking (required for Alpine musl / BusyBox rescue)
+verona_linking="$(wdmch_verona_linking "${TREE}/payload/verona-tool")"
+case "$verona_linking" in
+    static)
+        verona_static_json="true"
+        printf '[assemble] Verified payload/verona-tool is a statically linked ELF binary.\n'
+        ;;
+    dynamic)
+        verona_static_json="false"
+        if [ -f "${TREE}/payload/rootfs/alpine324-arm64.tar.xz" ] && [ "$ALLOW_GLIBC_VERONA" != "1" ]; then
+            printf 'ERROR: payload/verona-tool is dynamically linked (glibc), which CANNOT execute on Alpine Linux (musl).\n' >&2
+            printf 'Rebuild with Go (make fetch) so CGO_ENABLED=0 produces a static binary, or pass --allow-glibc-verona for Debian-only testing.\n' >&2
+            exit 1
+        fi
+        printf '[assemble] WARN: payload/verona-tool is dynamically linked (glibc); Alpine Linux (musl) will not be able to run wdmch-update.\n' >&2
+        ;;
+    *)
+        verona_static_json="null"
+        printf '[assemble] WARN: Could not confirm ELF static linking of payload/verona-tool (%s).\n' "$verona_linking" >&2
+        ;;
+esac
+
+zram_algos_json="$(wdmch_detect_zram_algos_json "${BUILD_DIR}/upstream/kernel-default.config")"
+
 # Verify bootloader contract before checksums
 rescue_size="$(stat -c '%s' "${TREE}/rescue.root.sata.cpio.gz_pad.img")"
 if [ "$rescue_size" -ne 4194304 ]; then
@@ -96,6 +151,9 @@ cat > "${TREE}/manifest.json" <<EOF
   "kernel_commit": "${KERNEL_COMMIT}",
   "verona_tag": "${VERONA_TAG}",
   "verona_commit": "${VERONA_COMMIT}",
+  "verona_linking": "${verona_linking}",
+  "verona_static": ${verona_static_json},
+  "zram_algorithms": ${zram_algos_json},
   "debian_suite": "${DEBIAN_SUITE}",
   "alpine_release": "${ALPINE_RELEASE}"
 }

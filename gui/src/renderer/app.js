@@ -74,6 +74,7 @@ function applyI18nToDom() {
     $('link-author').textContent = t('app.footerAuthor', { author: state.appInfo.author });
   }
   renderKitBar();
+  updateZramAlgoNote();
   updateScanPillText();
   renderStep2();
   renderValidation();
@@ -120,6 +121,98 @@ async function refreshLocaleList(selectedCode = null) {
   await loadLocale(target);
 }
 
+function appendKitMetaRow(container, label, value) {
+  const row = document.createElement('div');
+  row.className = 'kit-meta-row';
+  const lblEl = document.createElement('span');
+  lblEl.className = 'kit-meta-label';
+  lblEl.textContent = label;
+  const valEl = document.createElement('span');
+  valEl.className = 'kit-meta-val';
+  valEl.textContent = value;
+  row.append(lblEl, valEl);
+  container.appendChild(row);
+}
+
+function renderKitManifestDetails() {
+  const box = $('kit-manifest-details');
+  if (!box) return;
+  box.innerHTML = '';
+
+  if (!state.kitStatus?.ready) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = t('step1.kitBar.metaNotDownloaded');
+    box.appendChild(p);
+    return;
+  }
+
+  const meta = state.kitStatus.kitMeta || {};
+  const heading = document.createElement('div');
+  heading.className = 'kit-meta-title';
+  heading.textContent = t('step1.kitBar.metaHeading');
+  box.appendChild(heading);
+
+  const kernelParts = [];
+  if (meta.kernelRelease) kernelParts.push(meta.kernelRelease);
+  if (meta.kernelTag && meta.kernelTag !== `v${meta.kernelRelease}`) kernelParts.push(meta.kernelTag);
+  if (meta.kernelCommitShort) kernelParts.push(`@${meta.kernelCommitShort}`);
+  appendKitMetaRow(
+    box,
+    t('step1.kitBar.metaKernel'),
+    kernelParts.length > 0 ? kernelParts.join(' · ') : t('step1.kitBar.metaUnknown')
+  );
+
+  const linkLabel =
+    meta.veronaLinking === 'static'
+      ? t('step1.kitBar.metaStatic')
+      : meta.veronaLinking === 'dynamic'
+        ? t('step1.kitBar.metaDynamic')
+        : t('step1.kitBar.metaUnknown');
+  const veronaParts = [meta.veronaTag || 'verona-tool', linkLabel];
+  if (meta.veronaArch) veronaParts.push(meta.veronaArch);
+  appendKitMetaRow(box, t('step1.kitBar.metaVerona'), veronaParts.join(' · '));
+
+  const rootfsParts = [];
+  if (state.kitStatus.hasDebian13) rootfsParts.push(`Debian 13 (${meta.debianSuite || 'trixie'})`);
+  if (state.kitStatus.hasAlpine324) rootfsParts.push(`Alpine ${meta.alpineRelease || '3.24'}`);
+  appendKitMetaRow(
+    box,
+    t('step1.kitBar.metaRootfs'),
+    rootfsParts.length > 0 ? rootfsParts.join(', ') : t('step1.kitBar.metaNone')
+  );
+
+  const algos = Array.isArray(meta.zramAlgorithms) && meta.zramAlgorithms.length > 0 ? meta.zramAlgorithms : ['lzo-rle', 'lzo'];
+  appendKitMetaRow(box, t('step1.kitBar.metaZram'), algos.join(', '));
+
+  if (!meta.hasManifest) {
+    const warn = document.createElement('p');
+    warn.className = 'kit-meta-warn';
+    warn.textContent = t('step1.kitBar.metaNoManifest');
+    box.appendChild(warn);
+  }
+}
+
+function getSupportedZramAlgos() {
+  const algos = state.kitStatus?.ready ? state.kitStatus?.kitMeta?.zramAlgorithms : null;
+  return Array.isArray(algos) && algos.length > 0 ? algos : ['lzo-rle', 'lzo'];
+}
+
+function updateZramAlgoNote() {
+  const noteEl = $('zram-algo-note');
+  if (!noteEl || !state.config) return;
+  const supported = getSupportedZramAlgos();
+  const algo = state.config.ZRAM_ALGO;
+  if (state.config.ENABLE_ZRAM === 'yes' && algo && !supported.includes(algo)) {
+    const fallback = supported.includes('lzo-rle') ? 'lzo-rle' : supported[0];
+    noteEl.textContent = t('step3.advanced.zramAlgoFallbackHint', { algo, fallback });
+    noteEl.classList.remove('hidden');
+  } else {
+    noteEl.textContent = '';
+    noteEl.classList.add('hidden');
+  }
+}
+
 function renderKitBar() {
   const el = $('kit-status-text');
   if (!el) return;
@@ -133,11 +226,14 @@ function renderKitBar() {
     resetBtn.classList.toggle('hidden', !state.kitStatus?.isCustom);
   }
   if (state.kitStatus?.ready) {
-    const tagInfo = state.kitStatus.manifest?.kernel_tag ? ` (${state.kitStatus.manifest.kernel_tag})` : '';
+    const meta = state.kitStatus.kitMeta || {};
+    const tag = meta.kernelTag || (meta.kernelRelease ? `v${meta.kernelRelease}` : '');
+    const tagInfo = tag ? ` (${tag})` : '';
     el.textContent = `${t('step1.kitBar.ready')}${tagInfo}: ${state.kitStatus.kitDir}`;
   } else {
     el.textContent = t('step1.kitBar.autoFetch', { repo: 'galerio/WDMCH' });
   }
+  renderKitManifestDetails();
 }
 
 function setKitTooltipOpen(open) {
@@ -531,6 +627,7 @@ function syncConfigToForm() {
   $('cfg-zram').checked = c.ENABLE_ZRAM === 'yes';
   $('cfg-zram-size').value = c.ZRAM_SIZE_MB;
   $('cfg-zram-algo').value = c.ZRAM_ALGO;
+  updateZramAlgoNote();
   $('cfg-governor').value = c.CPU_GOVERNOR;
   $('cfg-blkdiscard').value = c.SSD_BLKDISCARD;
   $('cfg-fstrim').value = c.ENABLE_FSTRIM_TIMER;
@@ -649,6 +746,7 @@ async function recomputeConfigAndLayout() {
     }
   }
 
+  updateZramAlgoNote();
   renderValidation();
   renderPartitionViz();
   updateNavButtons();
@@ -786,7 +884,7 @@ async function renderStep4() {
     ],
     [
       t('step4.summaryTuning'),
-      `ZRAM: ${c.ENABLE_ZRAM} · ${c.CPU_GOVERNOR} · Watchdog: ${c.ENABLE_WATCHDOG}`,
+      `ZRAM: ${c.ENABLE_ZRAM === 'yes' ? `${c.ZRAM_SIZE_MB} MiB (${c.ZRAM_ALGO})` : 'no'} · ${c.CPU_GOVERNOR} · Watchdog: ${c.ENABLE_WATCHDOG}`,
     ],
   ];
 
@@ -1044,6 +1142,8 @@ function bindEvents() {
         state.kitStatus = res.status;
         state.dryRunPassedSignature = null;
         renderKitBar();
+        updateZramAlgoNote();
+        if (state.step >= 3 && state.config) recomputeConfigAndLayout();
         updateDryRunGateUi();
       } else {
         $('kit-error-text').textContent = t('step1.kitBar.invalidFolder', {
@@ -1059,6 +1159,8 @@ function bindEvents() {
     state.kitStatus = await window.wdmch.kit.resetCustom();
     state.dryRunPassedSignature = null;
     renderKitBar();
+    updateZramAlgoNote();
+    if (state.step >= 3 && state.config) recomputeConfigAndLayout();
     updateDryRunGateUi();
   });
 

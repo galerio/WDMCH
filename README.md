@@ -5,7 +5,7 @@ A reproducible, config-driven **USB installer, direct PC disk flasher, and OS bu
 Designed for reviving **diskless or repurposed WDMCH units** — whether as a **silent 2.5" SATA SSD micro-server** or as a **high-capacity 3.5" mechanical HDD NAS** (reusing the stock drive or installing a 2 TB – 20 TB+ NAS HDD) — booting **directly from the internal SATA drive** (no permanent USB stick required) on a modern **Linux 6.18 LTS** kernel.
 
 > [!NOTE]
-> **Project Status (`v0.1.0-alpha.3` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, cross-platform Desktop GUI installer (`gui/`), and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE` + GUI unit tests) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
+> **Project Status (`v0.1.0-alpha.4` Pre-release)**: Architecture, config parser, adaptive SSD/HDD over-provisioning partition engine, modular first-boot provisioning, cross-platform Desktop GUI installer (`gui/`), and automated CI tests (sparse disk images + `sfdisk` + live `verona-tool` clean-room `FW_TABLE` + GUI unit tests) are implemented and verified in CI. **End-to-end testing on physical Monarch hardware is still pending** before cutting `v1.0.0` — always run `--dry-run` first!
 
 ---
 
@@ -27,7 +27,7 @@ This project combines the modern **`symops/monarch-6.18` (Linux 6.18.59 LTS)** k
 - **Multi-distro on one kernel**:
   - **Debian 13 ("Trixie") minimal ARM64** *(recommended default — full security support through 2028, LTS through 2030, native `glibc`/Docker/Kopia/systemd)*
   - **Alpine Linux 3.24 ARM64** *(ultra-lightweight OpenRC option for single-purpose appliances or pure `ksmbd` NAS / Docker micro-nodes)*
-- **Hardware features enabled on 6.18 LTS**: 600–1400 MHz DVFS via G2227 PMIC, real 0 W hardware power-off, ARMv8 AES Crypto Extensions, cgroups v2, `BPF_JIT`, WireGuard, `ksmbd` in-kernel SMB3, USB 3.0 + UASP (`exfat`/`ntfs3`/`ext4`), ZRAM (`zstd`).
+- **Hardware features enabled on 6.18 LTS**: 600–1400 MHz DVFS via G2227 PMIC, real 0 W hardware power-off, ARMv8 AES Crypto Extensions, cgroups v2, `BPF_JIT`, WireGuard, `ksmbd` in-kernel SMB3, USB 3.0 + UASP (`exfat`/`ntfs3`/`ext4`), ZRAM (`lzo-rle` default, `zstd`/`lz4` supported on custom kernels).
 - **Non-destructive Boot & Kernel Updates (`wdmch-update`)**: update `sata.uImage`, `rescue.sata.dtb`, `sataboot-rootfs.bin`, and `/lib/modules/` later over SSH from GitHub Releases (`wdmch-update --online`), offline from a USB stick (`wdmch-update --from-usb`), or via USB rescue (`install-wdmch.sh --upgrade-boot-only`) with automatic backups, `--rollback`, and zero loss of user data. See [docs/USB-STORAGE-AND-UPDATES.md](docs/USB-STORAGE-AND-UPDATES.md).
 
 ---
@@ -82,6 +82,7 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 ├── builder/                         # Host-side tools (Linux/CI + Windows PowerShell)
 │   ├── fetch-kit.sh                 # Auto-downloads & SHA-256 verifies prebuilt kit from GitHub Releases
 │   ├── fetch-upstream.sh            # (Advanced) Downloads pinned 6.18.59 kernel/modules + builds static verona-tool
+│   ├── lib-verona-check.sh          # Verifies static ELF linking (Alpine musl guard) & kernel ZRAM config
 │   ├── gen-clean-fwtable.py         # Clean-room VERONA FW_TABLE (p1) generator (zero proprietary blobs!)
 │   ├── build-clean-boot-parts.sh    # Generates clean-room FW_TABLE + p18 CONFIG FAT32 (bootConfig)
 │   ├── build-sataboot-initrd.sh     # Builds clean SATA boot initrd (LABEL=WDMCH_ROOT + 25s HDD spin-up + rescue)
@@ -111,10 +112,11 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │       └── safety-checks.sh         # Guards against USB stick, 4Kn drives, undersized disks, lockout
 ├── provisioning/                    # Idempotent first-boot provisioning modules
 │   ├── firstboot-runner.sh          # One-shot first-boot orchestrator (/var/log/wdmch-firstboot.log)
-│   ├── debian/                      # base-tuning (fstrim auto, HDD spindown), docker, podman, ksmbd, samba, kopia, firewall, extras
-│   └── alpine/                      # base-tuning (OpenRC + PMIC + fstrim auto + HDD spindown), docker, ksmbd, firewall
+│   ├── pstore-save-common.sh        # Archives ramoops crash logs (/var/log/wdmch-pstore/) on boot
+│   ├── debian/                      # base-tuning (ZRAM fallback, fstrim auto, HDD spindown, pstore), native systemd watchdog, docker, podman, ksmbd, samba, kopia, firewall
+│   └── alpine/                      # base-tuning (OpenRC + PMIC + ZRAM fallback + fstrim + HDD spindown + pstore), BusyBox watchdog, docker, ksmbd, firewall
 ├── docs/                            # Technical documentation & hardware compatibility specs
-├── tests/                           # Automated CI tests (config, SSD/HDD partition math, sfdisk, guards)
+├── tests/                           # Automated CI tests (config, SSD/HDD partition math, sfdisk, guards, Phase 1 fixes)
 └── .github/workflows/               # ShellCheck, automated tests, and reproducible release builds
 ```
 
@@ -125,9 +127,9 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 Prefer a guided visual interface alongside the CLI? Use **WDMCH Installer** (`gui/`), a cross-platform desktop app with:
 
 - **Two clear workflows side by side**: **USB Installer Stick** or **Direct Disk Formatting (SSD / HDD)**, each with a concise everyday summary and collapsible expert details.
-- **Optional automatic OS & Kernel kit**: automatically downloads and SHA-256 verifies the prebuilt release kit when needed (with a `?` info guide and optional local folder selector for offline/custom builds).
+- **Optional automatic OS & Kernel kit**: automatically downloads and SHA-256 verifies the prebuilt release kit when needed, inspects `manifest.json` & `verona-tool` ELF static linking inside the `?` kit popover, and supports local folder selection for offline/custom builds.
 - **Safe drive detection & system-disk lock**: scans connected USB sticks and non-system SSD/HDD drives on demand (with manual Refresh), blocks incompatible native `4Kn` drives, and **permanently locks** your computer's OS disk.
-- **Interactive partition layout & safe guardrails**: live stacked partition bar, adaptive SSD (15% OP + TRIM) vs HDD (0% OP full NAS capacity) defaults or clamped manual controls, and anti-lockout SSH validation.
+- **Interactive partition layout & safe guardrails**: live stacked partition bar, adaptive SSD (15% OP + TRIM) vs HDD (0% OP full NAS capacity) defaults or clamped manual controls, stock-safe `lzo-rle` ZRAM defaults (with fallback warnings for `zstd`/`lz4`), and anti-lockout SSH validation.
 - **Mandatory Dry-Run verification & danger lock**: requires passing a zero-write simulation (validating config, kit checksums, and GPT math) before unlocking formatting/writing, followed by a `FORMAT` confirmation prompt.
 - **Multilingual & community-translatable**: ships with **English** and **Italiano**, live custom JSON locale loading, and built-in template export — see [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
 

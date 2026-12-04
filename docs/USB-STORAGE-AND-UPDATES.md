@@ -54,6 +54,9 @@ For an external USB HDD permanently attached for NAS expansion or local Kopia/rs
 
 Your WDMCH separates the OS root filesystem (`WDMCH_ROOT`, updated normally via `apt upgrade` or `apk upgrade`) from the raw SATA boot slots (`KERNEL_A/B`, `FDT_A/B`, `ROOTFS_A/B` managed via `verona-tool`).
 
+> [!NOTE]
+> The kit bundles a **statically linked (`CGO_ENABLED=0`) ARM64 `verona-tool`** so `wdmch-update` works identically on both Debian (`glibc`) and Alpine (`musl`). When building kits locally via `make build-usb`, Go (`golang-go`) is required to build the static binary (`--allow-glibc-verona` is blocked for Alpine kits).
+
 Because `sataboot-rootfs.bin` embeds exact kernel-matching `phy-rtk-sata.ko` modules, always update the boot triplet together using **`/usr/local/sbin/wdmch-update`** (automatically pre-installed on every WDMCH):
 
 ```sh

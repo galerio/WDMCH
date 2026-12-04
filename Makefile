@@ -6,7 +6,7 @@ DIST_DIR  ?= dist
 VENDOR_DIR ?= vendor-blobs
 CONFIG_FILE ?= config/wdmch-install.conf.example
 
-.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-gui gui \
+.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-phase1-fixes test-gui gui \
         fetch fetch-kit clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb boot-update clean
 
 help:
@@ -44,7 +44,7 @@ lint:
 		provisioning/alpine/*.sh \
 		tests/*.sh
 
-test: test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount
+test: test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-phase1-fixes
 	@echo "ALL TESTS PASSED."
 
 test-config:
@@ -67,6 +67,9 @@ test-update:
 
 test-usb-automount:
 	bash tests/test-usb-automount.sh
+
+test-phase1-fixes:
+	bash tests/test-phase1-fixes.sh
 
 test-gui:
 	cd gui && npm run lint && npm test

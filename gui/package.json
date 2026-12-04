@@ -1,7 +1,7 @@
 {
   "name": "wdmch-installer",
   "productName": "WDMCH Installer",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "description": "Cross-platform GUI installer for WD My Cloud Home (RTD1295 Monarch) running Linux 6.18 LTS",
   "main": "main.js",
   "author": {
