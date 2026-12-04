@@ -185,13 +185,17 @@ def write_elf64_aarch64(path, dynamic=False):
                      e_phentsize,
                      e_phnum,
                      0, 0, 0)
-    ph_load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, 0x100, 0x100, 0x1000)
-    ph_interp = struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 0x10, 0x10, 1)
+    interp = b"/lib/ld-linux-aarch64.so.1\x00"
+    interp_off = e_phoff + e_phentsize * e_phnum
+    ph_load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, 0x200, 0x200, 0x1000)
+    ph_interp = struct.pack("<IIQQQQQQ", 3, 4, interp_off, 0x400000 + interp_off, 0x400000 + interp_off, len(interp), len(interp), 1)
     with open(path, "wb") as f:
         f.write(ehdr)
         if dynamic:
             f.write(ph_interp)
         f.write(ph_load)
+        if dynamic:
+            f.write(interp)
         f.write(b"\x00" * 64)
 
 write_elf64_aarch64(sys.argv[1], dynamic=False)
@@ -225,9 +229,11 @@ printf 'sataboot' > "${MOCK_BUILD}/sataboot-rootfs.bin"
 printf 'alpine-rootfs' > "${MOCK_BUILD}/alpine324-arm64.tar.xz"
 
 cp "$ELF_DYNAMIC" "${MOCK_BUILD}/upstream/verona-tool"
-if bash "$ASSEMBLE_SH" "$MOCK_BUILD" "$MOCK_DIST" "${TMP_DIR}/no-vendor" >/dev/null 2>&1; then
+asm_err=""
+if asm_err="$(bash "$ASSEMBLE_SH" "$MOCK_BUILD" "$MOCK_DIST" "${TMP_DIR}/no-vendor" 2>&1)"; then
     fail "assemble-usb-tree.sh MUST fail when Alpine rootfs is paired with dynamic glibc verona-tool"
 fi
+printf '%s\n' "$asm_err" | grep -q 'allow-glibc-verona' || fail "assemble-usb-tree.sh failed for unexpected reason: ${asm_err}"
 
 # With --allow-glibc-verona, assemble succeeds and records verona_static=false
 bash "$ASSEMBLE_SH" --allow-glibc-verona "$MOCK_BUILD" "$MOCK_DIST" "${TMP_DIR}/no-vendor" >/dev/null 2>&1
@@ -241,24 +247,42 @@ grep -q '"verona_static": true' "${MOCK_DIST}/usb-tree/manifest.json" || fail "m
 grep -q '"zram_algorithms": \["lzo-rle", "lzo"\]' "${MOCK_DIST}/usb-tree/manifest.json" || fail "manifest.json missing zram_algorithms"
 
 # Verify fetch-upstream.sh fails fast when go is missing and --allow-glibc-verona is not set
-FETCH_PATH="$PATH"
-if command -v go >/dev/null 2>&1; then
-    GO_DIR="$(dirname "$(command -v go)")"
-    NO_GO_DIR="${TMP_DIR}/no-go-bin"
-    mkdir -p "$NO_GO_DIR"
-    for entry in "${GO_DIR}"/*; do
-        [ -e "$entry" ] || continue
-        bname="$(basename "$entry")"
-        case "$bname" in
-            go|go.exe|gofmt|gofmt.exe) continue ;;
-        esac
-        ln -sf "$entry" "${NO_GO_DIR}/${bname}"
-    done
-    FETCH_PATH="${NO_GO_DIR}:${PATH//${GO_DIR}/}"
+# Strip `go` from every PATH entry (handles /bin -> /usr/bin usrmerge symlinks and multiple Go dirs)
+FETCH_PATH=""
+IFS=':' read -r -a _path_parts <<< "$PATH"
+_shadow_idx=0
+for _pdir in "${_path_parts[@]}"; do
+    [ -n "$_pdir" ] || continue
+    if [ -x "${_pdir}/go" ] || [ -x "${_pdir}/go.exe" ]; then
+        _shadow_idx=$((_shadow_idx + 1))
+        _shadow_dir="${TMP_DIR}/no-go-${_shadow_idx}"
+        mkdir -p "$_shadow_dir"
+        for _entry in "${_pdir}"/*; do
+            [ -e "$_entry" ] || continue
+            _bname="$(basename "$_entry")"
+            case "$_bname" in
+                go|go.exe|gofmt|gofmt.exe) continue ;;
+            esac
+            ln -sf "$_entry" "${_shadow_dir}/${_bname}" 2>/dev/null || true
+        done
+        _add_dir="$_shadow_dir"
+    else
+        _add_dir="$_pdir"
+    fi
+    if [ -z "$FETCH_PATH" ]; then
+        FETCH_PATH="$_add_dir"
+    else
+        FETCH_PATH="${FETCH_PATH}:${_add_dir}"
+    fi
+done
+if PATH="$FETCH_PATH" command -v go >/dev/null 2>&1; then
+    fail "Internal test error: go still visible in sanitized PATH"
 fi
-if PATH="$FETCH_PATH" bash "$FETCH_SH" "${TMP_DIR}/fetch-build" >/dev/null 2>&1; then
+fetch_err=""
+if fetch_err="$(PATH="$FETCH_PATH" bash "$FETCH_SH" "${TMP_DIR}/fetch-build" 2>&1)"; then
     fail "fetch-upstream.sh MUST fail when Go is missing and --allow-glibc-verona is not passed"
 fi
+printf '%s\n' "$fetch_err" | grep -q 'allow-glibc-verona' || fail "fetch-upstream.sh failed for unexpected reason: ${fetch_err}"
 ok "FIX-02: verona-tool static ELF detection, Alpine guard, fetch guard, and manifest.json verified"
 
 printf '[test-phase1-fixes] %d tests passed.\n' "$PASS"

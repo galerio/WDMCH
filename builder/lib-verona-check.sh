@@ -26,8 +26,11 @@ wdmch_verona_linking() {
             printf 'not-elf'
             return 0
         fi
-        if readelf -l "$bin" 2>/dev/null | grep -qE '^[[:space:]]*INTERP[[:space:]]' ||
-           readelf -d "$bin" 2>/dev/null | grep -q '(NEEDED)'; then
+        local ph_out dyn_out
+        ph_out="$(readelf -l "$bin" 2>/dev/null || true)"
+        dyn_out="$(readelf -d "$bin" 2>/dev/null || true)"
+        if printf '%s\n' "$ph_out" | grep -E '^[[:space:]]*INTERP[[:space:]]' >/dev/null 2>&1 ||
+           printf '%s\n' "$dyn_out" | grep -F '(NEEDED)' >/dev/null 2>&1; then
             printf 'dynamic'
         else
             printf 'static'
