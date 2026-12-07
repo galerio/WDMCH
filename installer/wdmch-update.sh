@@ -24,7 +24,6 @@ FORCE=0
 
 TMP_WORK=""
 USB_TMP_MNT=""
-LOCK_ACTIVE=0
 
 usage() {
     cat <<EOF
@@ -654,7 +653,6 @@ acquire_lock() {
             log_err "Another wdmch-update instance is currently running (${LOCK_FILE})."
             return 1
         fi
-        LOCK_ACTIVE=1
     fi
     return 0
 }
