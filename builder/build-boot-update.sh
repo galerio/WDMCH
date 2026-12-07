@@ -18,10 +18,41 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=config/sources.lock.env
 . "${REPO_ROOT}/config/sources.lock.env"
+# shellcheck source=builder/lib-verona-check.sh
+. "${SCRIPT_DIR}/lib-verona-check.sh"
 
-USB_TREE_DIR="${1:-${REPO_ROOT}/dist/usb-tree}"
-OUT_DIR="${2:-${REPO_ROOT}/dist}"
-RELEASE_TAG="${3:-${KERNEL_TAG}}"
+ALLOW_GLIBC_VERONA="${ALLOW_GLIBC_VERONA:-0}"
+POS_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --allow-glibc-verona)
+            ALLOW_GLIBC_VERONA=1
+            shift
+            ;;
+        --)
+            shift
+            while [ $# -gt 0 ]; do
+                POS_ARGS+=("$1")
+                shift
+            done
+            ;;
+        -*)
+            printf 'ERROR: Unknown option: %s\n' "$1" >&2
+            exit 1
+            ;;
+        *)
+            POS_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+USB_TREE_DIR="${REPO_ROOT}/dist/usb-tree"
+OUT_DIR="${REPO_ROOT}/dist"
+RELEASE_TAG="${KERNEL_TAG}"
+if [ ${#POS_ARGS[@]} -ge 1 ]; then USB_TREE_DIR="${POS_ARGS[0]}"; fi
+if [ ${#POS_ARGS[@]} -ge 2 ]; then OUT_DIR="${POS_ARGS[1]}"; fi
+if [ ${#POS_ARGS[@]} -ge 3 ]; then RELEASE_TAG="${POS_ARGS[2]}"; fi
 
 if [ ! -d "$USB_TREE_DIR" ]; then
     printf 'ERROR: USB tree directory not found: %s\n' "$USB_TREE_DIR" >&2
@@ -69,6 +100,37 @@ cp -a "${USB_TREE_DIR}/payload/verona-tool"             "${STAGE_DIR}/verona-too
 cp -a "$UPDATER_SRC"                                    "${STAGE_DIR}/wdmch-update"
 chmod 0755 "${STAGE_DIR}/verona-tool" "${STAGE_DIR}/wdmch-update"
 
+verona_linking="$(wdmch_verona_linking "${STAGE_DIR}/verona-tool")"
+case "$verona_linking" in
+    static)
+        verona_static_json="true"
+        ;;
+    dynamic)
+        verona_static_json="false"
+        if [ "$ALLOW_GLIBC_VERONA" != "1" ]; then
+            printf 'ERROR: payload/verona-tool is dynamically linked (glibc), which CANNOT run on Alpine Linux (musl) during OTA updates.\n' >&2
+            printf 'Rebuild with Go (CGO_ENABLED=0) or pass --allow-glibc-verona for Debian-only testing.\n' >&2
+            exit 1
+        fi
+        printf '[boot-update] WARN: Packaging dynamically linked (glibc) verona-tool (--allow-glibc-verona).\n' >&2
+        ;;
+    not-elf|missing)
+        printf 'ERROR: payload/verona-tool is invalid (%s); expected a valid ARM64 ELF binary.\n' "$verona_linking" >&2
+        exit 1
+        ;;
+    *)
+        verona_static_json="null"
+        ;;
+esac
+
+zram_algos_json='["lzo-rle", "lzo"]'
+if [ -r "${USB_TREE_DIR}/manifest.json" ]; then
+    mj_zram="$(awk '/"zram_algorithms"/ { sub(/^[^:]*:[ \t]*/, ""); sub(/,[ \t]*$/, ""); print; exit }' "${USB_TREE_DIR}/manifest.json" || true)"
+    case "$mj_zram" in
+        \[*\]) zram_algos_json="$mj_zram" ;;
+    esac
+fi
+
 cat > "${STAGE_DIR}/manifest.json" <<EOF
 {
   "format_version": 1,
@@ -78,7 +140,10 @@ cat > "${STAGE_DIR}/manifest.json" <<EOF
   "kernel_release": "${KERNEL_RELEASE}",
   "kernel_commit": "${KERNEL_COMMIT}",
   "verona_tag": "${VERONA_TAG}",
-  "verona_commit": "${VERONA_COMMIT}"
+  "verona_commit": "${VERONA_COMMIT}",
+  "verona_linking": "${verona_linking}",
+  "verona_static": ${verona_static_json},
+  "zram_algorithms": ${zram_algos_json}
 }
 EOF
 

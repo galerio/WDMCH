@@ -30,7 +30,7 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 | `SSH_KEYS_FILE` | relative USB path | `authorized_keys` | Public key(s) installed into `/root/.ssh/authorized_keys` |
 | `SSH_ALLOW_PASSWORD` | `yes`, `no` | `no` | If `no`, installer refuses to run unless `SSH_KEYS_FILE` is non-empty |
 | `INITIAL_ROOT_PASSWORD` | string | *(empty)* | Optional root password set during install (only if `SSH_ALLOW_PASSWORD="yes"`) |
-| `ENABLE_FIREWALL` | `yes`, `no` | `yes` | Minimal `nftables` firewall (allows SSH, loopback, established, container bridges) |
+| `ENABLE_FIREWALL` | `yes`, `no` | `yes` | Minimal `nftables` firewall (allows SSH `:22`, automatic SMB `:445` when `FILESHARING` is `ksmbd`/`samba`, loopback, established, container bridges) |
 
 ## Hardware Tuning & Software Bundles
 
@@ -49,7 +49,7 @@ Place your edited `wdmch-install.conf` in the root of the FAT32 USB stick (start
 | `ENABLE_WATCHDOG` | `yes`, `no` | `yes` | Hardware watchdog (15 s timeout; native `systemd` on Debian, BusyBox OpenRC on Alpine) |
 | `CONTAINER_RUNTIME` | `docker`, `podman`, `none` | `docker` | Container runtime installed on first boot |
 | `FILESHARING` | `none`, `ksmbd`, `samba` | `none` | In-kernel SMB3 (`ksmbd`, ~5 MiB RAM) or native `samba` |
-| `INSTALL_KOPIA` | `yes`, `no` | `no` | Install Kopia CLI (Debian official repo) |
+| `INSTALL_KOPIA` | `yes`, `no` | `no` | Install Kopia CLI (Debian official HTTPS repo; skipped with warning on Alpine) |
 | `INSTALL_SMARTMONTOOLS` | `yes`, `no` | `yes` | Install `smartctl` for SSD/HDD SMART health & temperature monitoring |
 | `INSTALL_WIREGUARD` | `yes`, `no` | `no` | Install `wireguard-tools` (kernel module built into 6.18) |
 | `INSTALL_NUT_CLIENT` | `yes`, `no` | `no` | Install Network UPS Tools client |

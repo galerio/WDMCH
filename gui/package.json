@@ -61,6 +61,10 @@
         ]
       },
       {
+        "from": "../installer/wdmch-update.sh",
+        "to": "wdmch-core/installer/wdmch-update.sh"
+      },
+      {
         "from": "../config",
         "to": "wdmch-core/config",
         "filter": [

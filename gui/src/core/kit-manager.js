@@ -279,7 +279,14 @@ function httpsGetBufferOrFile(url, { destPath = null, onProgress = null, signal 
   });
 }
 
-async function verifySha256SumsFile(baseDir, sumsFilePath) {
+async function verifySha256SumsFile(baseDir, sumsFilePath, { onlyFiles = null } = {}) {
+  const baseResolved = path.resolve(baseDir);
+  const wantedSet = Array.isArray(onlyFiles)
+    ? new Set(onlyFiles.map((f) => String(f).trim().replace(/^\.\//, '').replace(/\\/g, '/')))
+    : null;
+  const verifiedSet = new Set();
+  let verifiedCount = 0;
+
   const content = fs.readFileSync(sumsFilePath, 'utf8');
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -287,16 +294,60 @@ async function verifySha256SumsFile(baseDir, sumsFilePath) {
     const m = line.match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
     if (!m) continue;
     const expected = m[1].toLowerCase();
-    const rel = m[2].trim();
-    const fp = path.join(baseDir, ...rel.split('/'));
+    const relRaw = m[2].trim();
+    const relNorm = relRaw.replace(/^\.\//, '').replace(/\\/g, '/');
+
+    if (wantedSet && !wantedSet.has(relNorm)) {
+      continue;
+    }
+
+    if (relNorm.includes('\0') || path.isAbsolute(relRaw) || /^[a-zA-Z]:/.test(relRaw)) {
+      throw new Error(`Unsafe path in SHA256SUMS: ${relRaw}`);
+    }
+    const fp = path.resolve(baseResolved, ...relNorm.split('/').filter(Boolean));
+    const relCheck = path.relative(baseResolved, fp);
+    if (!relCheck || relCheck === '..' || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) {
+      throw new Error(`Path traversal detected in SHA256SUMS: ${relRaw}`);
+    }
     if (!fs.existsSync(fp)) {
-      throw new Error(`Missing file listed in SHA256SUMS: ${rel}`);
+      throw new Error(`Missing file listed in SHA256SUMS: ${relRaw}`);
     }
     const actual = await sha256File(fp);
     if (actual !== expected) {
-      throw new Error(`SHA-256 mismatch for ${rel}: expected ${expected}, got ${actual}`);
+      throw new Error(`SHA-256 mismatch for ${relRaw}: expected ${expected}, got ${actual}`);
+    }
+    verifiedCount += 1;
+    if (wantedSet) {
+      verifiedSet.add(relNorm);
     }
   }
+
+  if (wantedSet) {
+    for (const reqFile of wantedSet) {
+      if (!verifiedSet.has(reqFile)) {
+        throw new Error(`Missing required entry in SHA256SUMS: ${reqFile}`);
+      }
+    }
+  } else if (verifiedCount === 0) {
+    throw new Error('SHA256SUMS contains no valid checksum entries');
+  }
+}
+
+function extractZipSafely(zipPath, destDir) {
+  const destResolved = path.resolve(destDir);
+  const zip = new AdmZip(zipPath);
+  for (const entry of zip.getEntries()) {
+    const entryName = String(entry.entryName || '');
+    if (!entryName || entryName.includes('\0') || path.isAbsolute(entryName) || /^[a-zA-Z]:/.test(entryName)) {
+      throw new Error(`Unsafe zip entry path: ${entryName}`);
+    }
+    const targetPath = path.resolve(destResolved, ...entryName.split(/[\\/]+/).filter(Boolean));
+    const relCheck = path.relative(destResolved, targetPath);
+    if (relCheck === '..' || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) {
+      throw new Error(`Zip-slip path traversal detected in archive entry: ${entryName}`);
+    }
+  }
+  zip.extractAllTo(destResolved, true);
 }
 
 async function ensureKit({ destDir, tag = '', repo = DEFAULT_REPO, onProgress = null, signal = null }) {
@@ -363,14 +414,13 @@ async function ensureKit({ destDir, tag = '', repo = DEFAULT_REPO, onProgress = 
       emit({ stage: 'verify', percent: 78 });
       const sumsPath = path.join(tmpDir, 'SHA256SUMS');
       await httpsGetBufferOrFile(sumsAsset.browser_download_url, { destPath: sumsPath, signal });
-      await verifySha256SumsFile(tmpDir, sumsPath);
+      await verifySha256SumsFile(tmpDir, sumsPath, { onlyFiles: [zipAsset.name] });
     }
 
     emit({ stage: 'extract', percent: 85 });
     const stageDir = path.join(tmpDir, 'extracted');
     fs.mkdirSync(stageDir, { recursive: true });
-    const zip = new AdmZip(zipPath);
-    zip.extractAllTo(stageDir, true);
+    extractZipSafely(zipPath, stageDir);
 
     const rescuePath = path.join(stageDir, 'rescue.root.sata.cpio.gz_pad.img');
     if (!fs.existsSync(rescuePath) || fs.statSync(rescuePath).size !== EXPECTED_RESCUE_SIZE) {
@@ -400,4 +450,5 @@ module.exports = {
   inspectKit,
   ensureKit,
   verifySha256SumsFile,
+  extractZipSafely,
 };

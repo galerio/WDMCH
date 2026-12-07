@@ -117,11 +117,11 @@ printf '[base-tuning] Runtime disk profile: %s (config DISK_TYPE=%s)\n' \
 if [ "$ENABLE_ZRAM" = "yes" ]; then
     EFFECTIVE_ZRAM_ALGO="$(resolve_zram_algo "${ZRAM_ALGO:-lzo-rle}")"
     cat > /etc/conf.d/zram-init <<EOF
-load_on_start=yes
+load_on_start=no
 unload_on_stop=no
 num_devices=1
 type0=swap
-flag0=
+flag0=100
 size0=${ZRAM_SIZE_MB}
 algo0=${EFFECTIVE_ZRAM_ALGO}
 EOF
@@ -147,7 +147,7 @@ sysctl -p /etc/sysctl.d/99-wdmch.conf || true
 cat > /etc/local.d/10-wdmch-cpufreq.start <<EOF
 #!/bin/sh
 for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-    [ -w "\$g" ] && echo "${CPU_GOVERNOR}" > "\$g"
+    [ -w "\$g" ] && echo "${CPU_GOVERNOR}" > "\$g" || true
 done
 EOF
 chmod +x /etc/local.d/10-wdmch-cpufreq.start
@@ -168,6 +168,7 @@ if [ "$do_fstrim" = "yes" ]; then
 EOF
     chmod +x /etc/periodic/weekly/fstrim
     rc-update add crond default || true
+    rc-service crond start || true
 else
     printf '[base-tuning] Skipping weekly fstrim (disk_type=%s, cfg=%s)\n' \
         "$EFFECTIVE_DISK_TYPE" "${ENABLE_FSTRIM_TIMER:-auto}"

@@ -85,6 +85,17 @@ EOF
 rm -f "${ROOTFS_DIR}/usr/bin/qemu-aarch64-static"
 touch "${ROOTFS_DIR}/etc/modules"
 
+# Monarch is headless (UART ttyS0 only, no VGA/HDMI): disable tty1..tty6
+# respawn loops and enable the 115200 baud serial console login prompt.
+if [ -f "${ROOTFS_DIR}/etc/inittab" ]; then
+    sed -i 's|^tty[1-6]::|#&|' "${ROOTFS_DIR}/etc/inittab"
+    if grep -q '^#ttyS0::respawn:' "${ROOTFS_DIR}/etc/inittab"; then
+        sed -i 's|^#\(ttyS0::respawn:.*\)|\1|' "${ROOTFS_DIR}/etc/inittab"
+    elif ! grep -q '^ttyS0::respawn:' "${ROOTFS_DIR}/etc/inittab"; then
+        printf 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100\n' >> "${ROOTFS_DIR}/etc/inittab"
+    fi
+fi
+
 printf '[alpine324] Packing %s ...\n' "$OUT_TAR"
 tar --numeric-owner -C "$ROOTFS_DIR" -cJf "$OUT_TAR" .
 printf '[alpine324] Built %s (%s)\n' "$OUT_TAR" "$(du -h "$OUT_TAR" | awk '{print $1}')"

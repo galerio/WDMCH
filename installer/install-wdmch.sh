@@ -67,6 +67,38 @@ if [ -d "${USB_ROOT}/payload/bin" ]; then
     export PATH
 fi
 
+TOOLS_TMP_DIR=""
+VERONA_TMP_BIN=""
+VERONA_EXEC=""
+
+wdmch_bootstrap_rescue_tools() {
+    need_tools=0
+    command -v sfdisk >/dev/null 2>&1    || need_tools=1
+    command -v mkfs.ext4 >/dev/null 2>&1 || need_tools=1
+    if [ "${DATA_FS:-ext4}" = "btrfs" ] && ! command -v mkfs.btrfs >/dev/null 2>&1; then
+        need_tools=1
+    fi
+    if [ "$need_tools" -eq 1 ] && [ -s "${USB_ROOT}/payload/rescue-tools.tar.xz" ]; then
+        TOOLS_TMP_DIR="$(mktemp -d /tmp/wdmch-tools.XXXXXX)"
+        tar -xJf "${USB_ROOT}/payload/rescue-tools.tar.xz" -C "$TOOLS_TMP_DIR"
+        PATH="${TOOLS_TMP_DIR}/bin:${PATH}"
+        export PATH
+    fi
+}
+
+wdmch_resolve_usb_verona() {
+    _vb="${USB_ROOT}/payload/verona-tool"
+    if [ -x "$_vb" ]; then
+        VERONA_EXEC="$_vb"
+        return 0
+    fi
+    # Fallback when USB FAT32 stick is mounted with noexec
+    VERONA_TMP_BIN="/tmp/wdmch-verona-tool.$$"
+    cp "$_vb" "$VERONA_TMP_BIN"
+    chmod 0755 "$VERONA_TMP_BIN"
+    VERONA_EXEC="$VERONA_TMP_BIN"
+}
+
 if [ "$UPGRADE_BOOT_ONLY" -eq 1 ]; then
     if [ -z "$TARGET_DEV" ]; then
         TARGET_DEV="$(wdmch_detect_sata_disk)"
@@ -105,14 +137,23 @@ if [ "$UPGRADE_BOOT_ONLY" -eq 1 ]; then
     fi
 
     UPG_MNT=""
+    UPG_IS_REAL_MOUNT=0
     cleanup_upg() {
         sync || true
         if [ -n "$UPG_MNT" ]; then
-            if grep -qs " ${UPG_MNT} " /proc/mounts 2>/dev/null; then
-                umount "$UPG_MNT" >/dev/null 2>&1 || true
+            if [ "$UPG_IS_REAL_MOUNT" -eq 1 ]; then
+                # NEVER run rm -rf on a real filesystem mountpoint — only umount + rmdir!
+                if grep -Fqs " ${UPG_MNT} " /proc/mounts 2>/dev/null; then
+                    umount "$UPG_MNT" >/dev/null 2>&1 || true
+                fi
+                if ! grep -Fqs " ${UPG_MNT} " /proc/mounts 2>/dev/null; then
+                    rmdir "$UPG_MNT" >/dev/null 2>&1 || true
+                fi
+            else
+                rm -rf "$UPG_MNT" >/dev/null 2>&1 || true
             fi
-            rm -rf "$UPG_MNT" >/dev/null 2>&1 || true
         fi
+        [ -n "$VERONA_TMP_BIN" ] && rm -f "$VERONA_TMP_BIN" >/dev/null 2>&1 || true
     }
     trap cleanup_upg EXIT
 
@@ -123,9 +164,10 @@ if [ "$UPGRADE_BOOT_ONLY" -eq 1 ]; then
         UPG_ROOT_PART=""
         if command -v blkid >/dev/null 2>&1; then
             UPG_ROOT_PART="$(blkid 2>/dev/null | awk -v d="$TARGET_DEV" '
+                BEGIN { pre = (d ~ /[0-9]$/ ? "^" d "p[0-9]+$" : "^" d "[0-9]+$") }
                 /LABEL="WDMCH_ROOT"/ {
                     p = $1; sub(/:$/, "", p)
-                    if (index(p, d) == 1) { print p; exit 0 }
+                    if (p == d || p ~ pre) { print p; exit 0 }
                 }
             ' || true)"
         fi
@@ -136,6 +178,7 @@ if [ "$UPGRADE_BOOT_ONLY" -eq 1 ]; then
         fi
         UPG_MNT="/tmp/wdmch-upgrade-root"
         mkdir -p "$UPG_MNT"
+        UPG_IS_REAL_MOUNT=1
         if [ "$DRY_RUN" -eq 1 ]; then
             mount -t ext4 -o ro "$UPG_ROOT_PART" "$UPG_MNT"
         else
@@ -143,7 +186,8 @@ if [ "$UPGRADE_BOOT_ONLY" -eq 1 ]; then
         fi
     fi
 
-    set -- --from-usb "$USB_ROOT" --device "$TARGET_DEV" --root-dir "$UPG_MNT" --verona-bin "${USB_ROOT}/payload/verona-tool"
+    wdmch_resolve_usb_verona
+    set -- --from-usb "$USB_ROOT" --device "$TARGET_DEV" --root-dir "$UPG_MNT" --verona-bin "$VERONA_EXEC"
     [ "$INCLUDE_GOLD" -eq 1 ] && set -- "$@" --include-gold
     [ "$DRY_RUN" -eq 1 ] && set -- "$@" --dry-run
     [ "$ASSUME_YES" -eq 1 ] && set -- "$@" --yes
@@ -204,6 +248,34 @@ if [ "$DRY_RUN" -eq 1 ]; then
     printf -- '------------------------------------------------------------\n'
     printf '[DRY-RUN] Validation complete. Nothing was written to %s.\n' "$TARGET_DEV"
     exit 0
+fi
+
+TARGET_MNT=""
+cleanup_install() {
+    sync || true
+    if [ -n "$TARGET_MNT" ]; then
+        if grep -Fqs " ${TARGET_MNT} " /proc/mounts 2>/dev/null; then
+            umount "$TARGET_MNT" >/dev/null 2>&1 || true
+        fi
+        if ! grep -Fqs " ${TARGET_MNT} " /proc/mounts 2>/dev/null; then
+            rmdir "$TARGET_MNT" >/dev/null 2>&1 || true
+        fi
+    fi
+    [ -n "$TOOLS_TMP_DIR" ] && rm -rf "$TOOLS_TMP_DIR" >/dev/null 2>&1 || true
+    [ -n "$VERONA_TMP_BIN" ] && rm -f "$VERONA_TMP_BIN" >/dev/null 2>&1 || true
+}
+trap cleanup_install EXIT
+
+wdmch_bootstrap_rescue_tools
+for req_cmd in sfdisk mkfs.ext4; do
+    if ! command -v "$req_cmd" >/dev/null 2>&1; then
+        printf 'ERROR: Required tool "%s" not found in rescue PATH or payload/rescue-tools.tar.xz.\n' "$req_cmd" >&2
+        exit 1
+    fi
+done
+if [ "$LAYOUT_DATA_PART" -gt 0 ] && [ "$DATA_FS" = "btrfs" ] && ! command -v mkfs.btrfs >/dev/null 2>&1; then
+    printf 'ERROR: DATA_FS="btrfs" selected, but mkfs.btrfs not found in rescue PATH or payload/rescue-tools.tar.xz.\n' >&2
+    exit 1
 fi
 
 if [ "$ASSUME_YES" -ne 1 ]; then
@@ -287,11 +359,6 @@ fi
 TARGET_MNT="/tmp/wdmch-target"
 mkdir -p "$TARGET_MNT"
 mount -t ext4 "$ROOT_PART_DEV" "$TARGET_MNT"
-cleanup_mnt() {
-    sync
-    umount "$TARGET_MNT" >/dev/null 2>&1 || true
-}
-trap cleanup_mnt EXIT
 
 tar -xJf "${USB_ROOT}/payload/rootfs/${DISTRO}-arm64.tar.xz" -C "$TARGET_MNT"
 mkdir -p "${TARGET_MNT}/lib/modules"
@@ -370,13 +437,20 @@ EOF
                 printf 'DNS=%s\n' "$dns"
             done
         } > "${TARGET_MNT}/etc/systemd/network/10-eth0.network"
+        # Fallback for older rootfs tarballs without systemd-resolved symlink
+        if [ ! -L "${TARGET_MNT}/etc/resolv.conf" ]; then
+            : > "${TARGET_MNT}/etc/resolv.conf"
+            for dns in $STATIC_DNS; do
+                printf 'nameserver %s\n' "$dns" >> "${TARGET_MNT}/etc/resolv.conf"
+            done
+        fi
     fi
     # Ensure G2227 PMIC modules load at boot for DVFS (600..1400 MHz) & real 0W power-off
     mkdir -p "${TARGET_MNT}/etc/modules-load.d"
     cat > "${TARGET_MNT}/etc/modules-load.d/wdmch-pmic.conf" <<EOF
 pinctrl-single
 i2c-rtk
-g2227-mfd
+g2227-i2c
 g2227-regulator
 EOF
 elif [ "$DISTRO" = "alpine324" ]; then
@@ -411,7 +485,7 @@ EOF
     cat >> "${TARGET_MNT}/etc/modules" <<EOF
 pinctrl-single
 i2c-rtk
-g2227-mfd
+g2227-i2c
 g2227-regulator
 EOF
 fi
@@ -429,17 +503,24 @@ fi
 # Record installed kernel/kit metadata for wdmch-update --check / --prune-modules
 rel_kver="$(ls -1 "${TARGET_MNT}/lib/modules" 2>/dev/null | head -n 1 || printf '6.18.59')"
 rel_ktag="v${rel_kver}"
+rel_kittag="$rel_ktag"
 rel_vtag="v1.0"
 if [ -r "${USB_ROOT}/manifest.json" ]; then
     mj_ktag="$(awk '/"kernel_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${USB_ROOT}/manifest.json" || true)"
+    mj_rtag="$(awk '/"release_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${USB_ROOT}/manifest.json" || true)"
     mj_vtag="$(awk '/"verona_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${USB_ROOT}/manifest.json" || true)"
     [ -n "$mj_ktag" ] && rel_ktag="$mj_ktag"
     [ -n "$mj_vtag" ] && rel_vtag="$mj_vtag"
+    if [ -n "$mj_rtag" ]; then
+        rel_kittag="$mj_rtag"
+    else
+        rel_kittag="$rel_ktag"
+    fi
 fi
 cat > "${TARGET_MNT}/etc/wdmch-release" <<EOF
 WDMCH_KERNEL_RELEASE="${rel_kver}"
 WDMCH_KERNEL_TAG="${rel_ktag}"
-WDMCH_KIT_TAG="${rel_ktag}"
+WDMCH_KIT_TAG="${rel_kittag}"
 WDMCH_VERONA_TAG="${rel_vtag}"
 WDMCH_DISTRO="${DISTRO}"
 WDMCH_BOOT_META_MODE="${BOOT_META_MODE}"
@@ -487,13 +568,15 @@ fi
 # Flush and unmount root before flashing SATA boot slots
 sync
 umount "$TARGET_MNT"
-trap - EXIT
+rmdir "$TARGET_MNT" 2>/dev/null || true
+TARGET_MNT=""
 
+wdmch_resolve_usb_verona
 printf '[8/8] Flashing kernel 6.18, sataboot initrd, and DTB to SATA boot slots via verona-tool...\n'
 if [ "$BOOT_META_MODE" = "clean-room" ]; then
     # Populate BOTH active/backup slots (5,12,9,8,7,6) AND replace GOLD slots (0,1,2)
     # with our safe open-source 6.18 rescue environment (disarming WD's factory reset).
-    "${USB_ROOT}/payload/verona-tool" \
+    "$VERONA_EXEC" \
         --platform monarch \
         --device "$TARGET_DEV" \
         --write --kernel="${USB_ROOT}/sata.uImage" \
@@ -503,7 +586,7 @@ if [ "$BOOT_META_MODE" = "clean-room" ]; then
         --write "1:${USB_ROOT}/rescue.sata.dtb" \
         --write "2:${USB_ROOT}/rescue.root.sata.cpio.gz_pad.img"
 else
-    "${USB_ROOT}/payload/verona-tool" \
+    "$VERONA_EXEC" \
         --platform monarch \
         --device "$TARGET_DEV" \
         --write --kernel="${USB_ROOT}/sata.uImage" \
@@ -511,7 +594,7 @@ else
         --write --dtb="${USB_ROOT}/rescue.sata.dtb"
 fi
 
-"${USB_ROOT}/payload/verona-tool" --platform monarch --device "$TARGET_DEV" --list
+"$VERONA_EXEC" --platform monarch --device "$TARGET_DEV" --list
 sync
 
 printf '\n============================================================\n'

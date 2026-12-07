@@ -17,6 +17,46 @@ PASS=0
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 ok()   { PASS=$((PASS + 1)); printf '  PASS: %s\n' "$1"; }
 
+find_python() {
+    local cand
+    for cand in python3 python; do
+        if "$cand" --version >/dev/null 2>&1; then
+            printf '%s' "$cand"
+            return 0
+        fi
+    done
+    fail "Python 3 is required for synthetic ELF stub generation"
+}
+
+PYTHON_BIN="$(find_python)"
+
+write_stub_elf() {
+    local out_path="$1"
+    local is_dyn="${2:-0}"
+    "$PYTHON_BIN" - "$out_path" "$is_dyn" <<'PYEOF'
+import struct, sys
+out_path, is_dyn = sys.argv[1], sys.argv[2] == "1"
+e_phoff, e_phentsize, e_phnum = 64, 56, (2 if is_dyn else 1)
+ehdr = bytearray(64)
+ehdr[0:4] = b"\x7fELF"
+ehdr[4], ehdr[5], ehdr[6] = 2, 1, 1
+struct.pack_into("<HHIQQQIHHHHHH", ehdr, 16, 2, 183, 1, 0x400000, e_phoff, 0, 0, 64, e_phentsize, e_phnum, 0, 0, 0)
+interp = b"/lib/ld-linux-aarch64.so.1\x00"
+interp_off = e_phoff + e_phentsize * e_phnum
+ph_load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, 0x200, 0x200, 0x1000)
+ph_interp = struct.pack("<IIQQQQQQ", 3, 4, interp_off, 0x400000 + interp_off, 0x400000 + interp_off, len(interp), len(interp), 1)
+with open(out_path, "wb") as f:
+    f.write(ehdr)
+    if is_dyn:
+        f.write(ph_interp)
+    f.write(ph_load)
+    if is_dyn:
+        f.write(interp)
+    f.write(b"\x00" * 64)
+PYEOF
+    chmod 0755 "$out_path"
+}
+
 printf '[test-wdmch-update] Running tests...\n'
 
 make_stub_modules_xz() {
@@ -33,6 +73,7 @@ make_stub_modules_xz() {
 make_stub_usb_tree() {
     local dir="$1"
     local kver="$2"
+    local verona_mode="${3:-elf}"
     rm -rf "$dir"
     mkdir -p "${dir}/payload/rootfs" "${dir}/payload/clean-boot"
     printf 'uimage-%s' "$kver" > "${dir}/sata.uImage"
@@ -40,8 +81,12 @@ make_stub_usb_tree() {
     dd if=/dev/zero of="${dir}/rescue.root.sata.cpio.gz_pad.img" bs=4096 count=1024 status=none
     printf 'sataboot-%s' "$kver" > "${dir}/payload/sataboot-rootfs.bin"
     make_stub_modules_xz "$kver" "${dir}/payload/modules.tar.xz"
-    printf '#!/bin/sh\nexit 0\n' > "${dir}/payload/verona-tool"
-    chmod 0755 "${dir}/payload/verona-tool"
+    if [ "$verona_mode" = "sh" ]; then
+        printf '#!/bin/sh\nexit 0\n' > "${dir}/payload/verona-tool"
+        chmod 0755 "${dir}/payload/verona-tool"
+    else
+        write_stub_elf "${dir}/payload/verona-tool" 0
+    fi
     cp "${REPO_ROOT}/installer/wdmch-update.sh" "${dir}/payload/wdmch-update"
     chmod 0755 "${dir}/payload/wdmch-update"
     printf 'stub-clean' > "${dir}/payload/clean-boot/fwtable-clean.bin"
@@ -51,7 +96,10 @@ make_stub_usb_tree() {
   "project": "galerio/WDMCH",
   "kernel_tag": "v${kver}",
   "kernel_release": "${kver}",
-  "verona_tag": "v1.0"
+  "verona_tag": "v1.0",
+  "verona_linking": "static",
+  "verona_static": true,
+  "zram_algorithms": ["lzo-rle", "lzo"]
 }
 EOF
     (
@@ -79,7 +127,18 @@ done
 if printf '%s\n' "$tar_listing" | grep -q 'rootfs/'; then
     fail "Boot update archive must NOT contain rootfs/ tarballs"
 fi
-ok "build-boot-update.sh packages cohesive boot-only tarball + checksum"
+ota_manifest="$(tar -xJOf "$UPD_TAR" manifest.json)"
+printf '%s\n' "$ota_manifest" | grep -q '"verona_static": true' || fail "OTA manifest.json missing verona_static: true"
+printf '%s\n' "$ota_manifest" | grep -q '"zram_algorithms": \["lzo-rle", "lzo"\]' || fail "OTA manifest.json missing zram_algorithms"
+
+# Verify build-boot-update.sh rejects dynamic ELF verona-tool unless --allow-glibc-verona is passed
+TREE_DYN="${TMP_DIR}/tree-dyn"
+make_stub_usb_tree "$TREE_DYN" "6.18.65"
+write_stub_elf "${TREE_DYN}/payload/verona-tool" 1
+if bash "${REPO_ROOT}/builder/build-boot-update.sh" "$TREE_DYN" "${TMP_DIR}/out-dyn" "v0.2.0" >/dev/null 2>&1; then
+    fail "build-boot-update.sh MUST reject dynamic glibc verona-tool without --allow-glibc-verona"
+fi
+ok "build-boot-update.sh packages cohesive boot-only tarball, enforces static ELF & propagates metadata"
 
 # 2. POSIX GitHub Releases JSON parser handles both pretty & minified JSON, skips drafts, prefers boot-update
 JSON_PRETTY="${TMP_DIR}/releases-pretty.json"
@@ -201,6 +260,7 @@ printf '%s\n' "$dry_out" | grep -q 'lacks "nofail"' || fail "Expected fstab miss
 ok "wdmch-update --dry-run validates archive, warns on missing fstab nofail, and writes nothing"
 
 # 3b. Duplicate LABEL=WDMCH_ROOT on external drive aborts unless --force
+#     (including prefix-collision case /dev/sda vs /dev/sdaa1)
 FAKE_BLKID="${TMP_DIR}/fake-blkid.txt"
 cat > "$FAKE_BLKID" <<'EOF'
 /dev/sda19: LABEL="WDMCH_ROOT" TYPE="ext4"
@@ -212,7 +272,65 @@ if WDMCH_FAKE_UNAME_R="6.18.59" WDMCH_FAKE_BLKID_FILE="$FAKE_BLKID" ALLOW_FILE_T
     --verona-bin "$MOCK_VERONA" --yes 2>/dev/null; then
     fail "Should refuse update when external device has duplicate LABEL=WDMCH_ROOT"
 fi
-ok "wdmch-update refuses duplicate WDMCH_ROOT/WDMCH_DATA label on external drive"
+cat > "$FAKE_BLKID" <<'EOF'
+/dev/sda19: LABEL="WDMCH_ROOT" TYPE="ext4"
+/dev/sdaa1: LABEL="WDMCH_ROOT" TYPE="ext4"
+EOF
+if WDMCH_FAKE_UNAME_R="6.18.59" WDMCH_FAKE_BLKID_FILE="$FAKE_BLKID" ALLOW_FILE_TARGET=1 \
+    sh "${REPO_ROOT}/installer/wdmch-update.sh" \
+    --from-usb "$UPD_TAR" --device "/dev/sda" --root-dir "$FAKE_ROOT" \
+    --verona-bin "$MOCK_VERONA" --dry-run 2>/dev/null; then
+    fail "Should refuse update when /dev/sdaa1 collides with /dev/sda prefix"
+fi
+ok "wdmch-update refuses duplicate WDMCH_ROOT/WDMCH_DATA label on external drive (incl. sda vs sdaa1)"
+
+# 3b2. Fail-closed when sibling SHA256SUMS lacks entry for archive
+ORPHAN_SUMS_DIR="${TMP_DIR}/orphan-sums"
+mkdir -p "$ORPHAN_SUMS_DIR"
+cp "$UPD_TAR" "${ORPHAN_SUMS_DIR}/$(basename "$UPD_TAR")"
+printf '0000000000000000000000000000000000000000000000000000000000000000  unrelated-file.tar.xz\n' > "${ORPHAN_SUMS_DIR}/SHA256SUMS"
+if WDMCH_FAKE_UNAME_R="6.18.59" ALLOW_FILE_TARGET=1 \
+    sh "${REPO_ROOT}/installer/wdmch-update.sh" \
+    --from-usb "${ORPHAN_SUMS_DIR}/$(basename "$UPD_TAR")" --device "$FAKE_DISK" --root-dir "$FAKE_ROOT" \
+    --verona-bin "$MOCK_VERONA" --dry-run 2>/dev/null; then
+    fail "Should fail closed when sibling SHA256SUMS omits target archive"
+fi
+ok "wdmch-update fails closed when sibling SHA256SUMS omits target archive"
+
+# 3b3. CLI --repo overrides /etc/wdmch-update.conf end-to-end
+printf 'WDMCH_GITHUB_REPO="from-conf/repo"\n' > "${FAKE_ROOT}/etc/wdmch-update.conf"
+MOCK_BIN="${TMP_DIR}/mock-bin"
+MOCK_CURL_LOG="${TMP_DIR}/mock-curl.log"
+mkdir -p "$MOCK_BIN"
+cat > "${MOCK_BIN}/curl" <<EOF
+#!/bin/sh
+set -eu
+out=""
+url=""
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+        -o) out="\$2"; shift 2 ;;
+        http://*|https://*) url="\$1"; shift ;;
+        *) shift ;;
+    esac
+done
+printf '%s\n' "\$url" >> "${MOCK_CURL_LOG}"
+if [ -n "\$out" ]; then
+    cp "${JSON_MIN}" "\$out"
+fi
+EOF
+chmod 0755 "${MOCK_BIN}/curl"
+PATH="${MOCK_BIN}:${PATH}" sh "${REPO_ROOT}/installer/wdmch-update.sh" \
+    --check --repo "cli-owner/cli-repo" --root-dir "$FAKE_ROOT" >/dev/null
+grep -q 'api.github.com/repos/cli-owner/cli-repo/' "$MOCK_CURL_LOG" \
+    || fail "--repo CLI flag was overridden by /etc/wdmch-update.conf (log: $(cat "$MOCK_CURL_LOG"))"
+: > "$MOCK_CURL_LOG"
+PATH="${MOCK_BIN}:${PATH}" sh "${REPO_ROOT}/installer/wdmch-update.sh" \
+    --check --root-dir "$FAKE_ROOT" >/dev/null
+grep -q 'api.github.com/repos/from-conf/repo/' "$MOCK_CURL_LOG" \
+    || fail "/etc/wdmch-update.conf was not used when --repo was omitted"
+rm -f "${FAKE_ROOT}/etc/wdmch-update.conf"
+ok "wdmch-update preserves --repo CLI precedence over /etc/wdmch-update.conf"
 
 # 3c. Corrupt SHA256SUMS aborts before touching modules or disk
 BAD_DIR="${TMP_DIR}/bad-bundle"
@@ -259,6 +377,8 @@ WDMCH_FAKE_UNAME_R="6.18.65" ALLOW_FILE_TARGET=1 \
     --rollback --device "$FAKE_DISK" --root-dir "$FAKE_ROOT" \
     --verona-bin "$MOCK_VERONA" --yes >/dev/null
 grep -q 'WDMCH_KERNEL_RELEASE="6.18.59"' "${FAKE_ROOT}/etc/wdmch-release" || fail "Rollback did not restore /etc/wdmch-release"
+grep -q 'WDMCH_KERNEL_TAG="v6.18.59"' "${FAKE_ROOT}/etc/wdmch-release" || fail "Rollback did not restore WDMCH_KERNEL_TAG"
+grep -q 'WDMCH_KIT_TAG="v0.1.0"' "${FAKE_ROOT}/etc/wdmch-release" || fail "Rollback did not restore WDMCH_KIT_TAG"
 
 rm -rf "${FAKE_ROOT}/lib/modules/6.18.59"
 if WDMCH_FAKE_UNAME_R="6.18.65" ALLOW_FILE_TARGET=1 \
@@ -271,7 +391,7 @@ ok "wdmch-update --rollback restores boot slots & refuses when backup modules ar
 
 # 4. install-wdmch.sh --upgrade-boot-only --dry-run works WITHOUT wdmch-install.conf or rootfs tarballs!
 NO_CONF_USB="${TMP_DIR}/usb-no-conf"
-make_stub_usb_tree "$NO_CONF_USB" "6.18.66"
+make_stub_usb_tree "$NO_CONF_USB" "6.18.66" "sh"
 rm -rf "${NO_CONF_USB}/payload/rootfs"
 upg_out="$(ALLOW_FILE_TARGET=1 sh "${REPO_ROOT}/installer/install-wdmch.sh" \
     --upgrade-boot-only --dry-run --usb-root "$NO_CONF_USB" --device "$FAKE_DISK" 2>&1)"

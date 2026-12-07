@@ -280,9 +280,9 @@
                   <div class="field">
                     <label for="cfg-data-fs" data-i18n="step3.storage.dataFs">Data Filesystem</label>
                     <select id="cfg-data-fs">
-                      <option value="ext4">ext4 (Recommended)</option>
-                      <option value="btrfs">btrfs</option>
-                      <option value="none">none</option>
+                      <option value="ext4" data-i18n="step3.storage.dataFsExt4">ext4 (Recommended)</option>
+                      <option value="btrfs" data-i18n="step3.storage.dataFsBtrfs">btrfs</option>
+                      <option value="none" data-i18n="step3.storage.dataFsNone">None</option>
                     </select>
                   </div>
 
@@ -405,9 +405,9 @@
                 <div class="field">
                   <label for="cfg-container" data-i18n="step3.bundles.containerRuntime">Container Runtime</label>
                   <select id="cfg-container">
-                    <option value="docker">Docker + Compose (Recommended)</option>
-                    <option value="podman">Podman (Daemonless)</option>
-                    <option value="none">None</option>
+                    <option value="docker" data-i18n="step3.bundles.rtDocker">Docker + Compose (Recommended)</option>
+                    <option value="podman" data-i18n="step3.bundles.rtPodman">Podman (Daemonless)</option>
+                    <option value="none" data-i18n="step3.bundles.rtNone">None</option>
                   </select>
                 </div>
                 <div class="field">
@@ -523,7 +523,10 @@
           <div id="exec-panel" class="section-card hidden">
             <div class="row-between">
               <h3 id="exec-status-title" data-i18n="step4.progressTitle">Operation Progress</h3>
-              <button id="btn-copy-log" class="btn btn-ghost btn-sm" type="button" data-i18n="step4.copyLog">Copy Log</button>
+              <div class="toolbar-btns">
+                <button id="btn-exec-cancel" class="btn btn-danger btn-sm hidden" type="button" data-i18n="step4.cancelExec">Cancel</button>
+                <button id="btn-copy-log" class="btn btn-ghost btn-sm" type="button" data-i18n="step4.copyLog">Copy Log</button>
+              </div>
             </div>
             <div class="progress-track">
               <div id="exec-progress-fill" class="progress-fill" style="width: 0%"></div>

@@ -15,6 +15,18 @@ const executor = require('./src/core/executor');
 const REPO_URL = 'https://github.com/galerio/WDMCH';
 const AUTHOR_URL = 'https://github.com/galerio';
 const ALLOWED_EXTERNAL_HOSTS = new Set(['github.com', 'www.debian.org', 'alpinelinux.org']);
+const MAX_IMPORT_FILE_BYTES = 1024 * 1024;
+
+function readSmallUtf8File(filePath, maxBytes = MAX_IMPORT_FILE_BYTES) {
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) {
+    throw new Error('Selected path is not a regular file');
+  }
+  if (stat.size > maxBytes) {
+    throw new Error(`Selected file is too large (${stat.size} bytes; max ${maxBytes} bytes)`);
+  }
+  return fs.readFileSync(filePath, 'utf8');
+}
 
 const COMMUNITY_CREDITS = [
   {
@@ -94,7 +106,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -309,7 +321,7 @@ function setupIpc() {
       filters: [{ name: 'WDMCH Config', extensions: ['conf', 'example', 'txt'] }, { name: 'All Files', extensions: ['*'] }],
     });
     if (canceled || !filePaths?.[0]) return { canceled: true };
-    const text = fs.readFileSync(filePaths[0], 'utf8');
+    const text = readSmallUtf8File(filePaths[0]);
     const config = configEngine.parseConfigText(text);
     return { canceled: false, filePath: filePaths[0], config };
   });
@@ -353,7 +365,7 @@ function setupIpc() {
       filters: [{ name: 'Public Key', extensions: ['pub', 'txt'] }, { name: 'All Files', extensions: ['*'] }],
     });
     if (canceled || !filePaths?.[0]) return { canceled: true };
-    const content = fs.readFileSync(filePaths[0], 'utf8').trim();
+    const content = readSmallUtf8File(filePaths[0]).trim();
     return { canceled: false, filePath: filePaths[0], content };
   });
 

@@ -11,6 +11,7 @@ ROLLBACK_ARG=""
 PARSE_JSON_FILE=""
 
 GITHUB_REPO="${WDMCH_GITHUB_REPO:-galerio/WDMCH}"
+REPO_CLI_SET=0
 KIT_TAG=""
 TARGET_DEV=""
 ROOT_DIR="/"
@@ -74,9 +75,7 @@ cleanup() {
     if [ -n "$TMP_WORK" ] && [ -d "$TMP_WORK" ]; then
         rm -rf "$TMP_WORK"
     fi
-    if [ "$LOCK_ACTIVE" -eq 1 ] && [ -n "${LOCK_FILE:-}" ]; then
-        rm -f "$LOCK_FILE" >/dev/null 2>&1 || true
-    fi
+    # Keep flock lockfile on disk (unlinking an active flock file allows inode races)
 }
 trap cleanup EXIT
 
@@ -133,7 +132,7 @@ load_optional_conf() {
     conf_file="$(root_path etc/wdmch-update.conf)"
     [ -r "$conf_file" ] || return 0
     cfg_repo="$(read_kv_value "$conf_file" "WDMCH_GITHUB_REPO" || true)"
-    if [ -n "$cfg_repo" ] && [ -z "${WDMCH_GITHUB_REPO:-}" ]; then
+    if [ -n "$cfg_repo" ] && [ "$REPO_CLI_SET" -eq 0 ] && [ -z "${WDMCH_GITHUB_REPO:-}" ]; then
         GITHUB_REPO="$cfg_repo"
     fi
 }
@@ -522,12 +521,13 @@ wdmch_preflight_usb_mount_checks() {
 
     if [ -n "$pf_blkid_out" ]; then
         pf_dup_devs="$(printf '%s\n' "$pf_blkid_out" | awk -v tb="$pf_target_base" '
+            BEGIN { pre = (tb ~ /[0-9]$/ ? "^" tb "p[0-9]+$" : "^" tb "[0-9]+$") }
             /LABEL="(WDMCH_ROOT|WDMCH_DATA)"/ {
                 dev = $1
                 sub(/:$/, "", dev)
                 base = dev
                 sub(/^.*\//, "", base)
-                if (index(base, tb) != 1) {
+                if (!(base == tb || base ~ pre)) {
                     print dev
                 }
             }
@@ -574,6 +574,30 @@ current_installed_release() {
         fi
     fi
     printf '%s' "${WDMCH_FAKE_UNAME_R:-$(uname -r)}"
+}
+
+current_installed_kernel_tag() {
+    rel_file="$(root_path etc/wdmch-release)"
+    if [ -r "$rel_file" ]; then
+        val="$(read_kv_value "$rel_file" "WDMCH_KERNEL_TAG" || true)"
+        if [ -n "$val" ]; then
+            printf '%s' "$val"
+            return 0
+        fi
+    fi
+    printf 'v%s' "$(current_installed_release)"
+}
+
+current_installed_verona_tag() {
+    rel_file="$(root_path etc/wdmch-release)"
+    if [ -r "$rel_file" ]; then
+        val="$(read_kv_value "$rel_file" "WDMCH_VERONA_TAG" || true)"
+        if [ -n "$val" ]; then
+            printf '%s' "$val"
+            return 0
+        fi
+    fi
+    printf 'v1.0'
 }
 
 current_installed_tag() {
@@ -751,10 +775,12 @@ extract_archive_to_stage() {
         (cd "$ea_dir" && sha256sum -c "${ea_base}.sha256" >/dev/null)
     elif [ -s "${ea_dir}/SHA256SUMS" ]; then
         ea_line="$(awk -v f="$ea_base" '$2 == f || $2 == "*" f { print; exit 0 }' "${ea_dir}/SHA256SUMS")"
-        if [ -n "$ea_line" ]; then
-            log_info "Verifying ${ea_base} against SHA256SUMS..."
-            (cd "$ea_dir" && printf '%s\n' "$ea_line" | sha256sum -c - >/dev/null)
+        if [ -z "$ea_line" ]; then
+            log_err "${ea_base} is missing from ${ea_dir}/SHA256SUMS (refusing unverified archive)."
+            return 1
         fi
+        log_info "Verifying ${ea_base} against SHA256SUMS..."
+        (cd "$ea_dir" && printf '%s\n' "$ea_line" | sha256sum -c - >/dev/null)
     fi
 
     case "$ea_archive" in
@@ -840,7 +866,9 @@ perform_boot_flash() {
     wdmch_preflight_usb_mount_checks "$TARGET_DISK"
 
     cur_rel="$(current_installed_release)"
+    cur_ktag="$(current_installed_kernel_tag)"
     cur_tag="$(current_installed_tag)"
+    cur_vtag="$(current_installed_verona_tag)"
     running_rel="${WDMCH_FAKE_UNAME_R:-$(uname -r)}"
 
     printf '\n'
@@ -899,8 +927,9 @@ perform_boot_flash() {
 
     cat > "${bdir}/meta.env" <<EOF
 BACKUP_KERNEL_RELEASE="${cur_rel}"
-BACKUP_KERNEL_TAG="${cur_tag}"
+BACKUP_KERNEL_TAG="${cur_ktag}"
 BACKUP_KIT_TAG="${cur_tag}"
+BACKUP_VERONA_TAG="${cur_vtag}"
 BACKUP_TIMESTAMP="${ts}"
 TARGET_DEV="${TARGET_DISK}"
 EOF
@@ -1083,6 +1112,7 @@ cmd_rollback() {
     rb_rel="$(read_kv_value "${rb_dir}/meta.env" "BACKUP_KERNEL_RELEASE" || true)"
     rb_tag="$(read_kv_value "${rb_dir}/meta.env" "BACKUP_KERNEL_TAG" || true)"
     rb_kit="$(read_kv_value "${rb_dir}/meta.env" "BACKUP_KIT_TAG" || true)"
+    rb_verona="$(read_kv_value "${rb_dir}/meta.env" "BACKUP_VERONA_TAG" || true)"
     [ -n "$rb_rel" ] || {
         log_err "Backup metadata missing BACKUP_KERNEL_RELEASE in ${rb_dir}/meta.env"
         return 1
@@ -1119,7 +1149,7 @@ cmd_rollback() {
         --write --rootfs="${rb_dir}/sataboot-rootfs.bin" \
         --write --dtb="${rb_dir}/rescue.sata.dtb"
 
-    write_wdmch_release "$rb_rel" "${rb_tag:-$rb_rel}" "${rb_kit:-$rb_tag}" "v1.0"
+    write_wdmch_release "$rb_rel" "${rb_tag:-$rb_rel}" "${rb_kit:-$rb_tag}" "${rb_verona:-v1.0}"
     sync
     log_info "Rollback to ${rb_rel} completed. Run 'reboot' to boot the restored kernel."
 }
@@ -1246,6 +1276,7 @@ while [ $# -gt 0 ]; do
         --repo)
             GITHUB_REPO="${2:-}"
             [ -n "$GITHUB_REPO" ] || { log_err "--repo requires OWNER/REPO"; exit 1; }
+            REPO_CLI_SET=1
             shift 2
             ;;
         --device)

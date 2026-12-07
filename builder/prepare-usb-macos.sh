@@ -169,7 +169,13 @@ fi
 
 [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ] || { printf 'ERROR: Specify --mount or --device\n' >&2; exit 1; }
 
-cp -R "${TREE}/." "${MOUNT_DIR}/"
+if [ -d "${MOUNT_DIR}/boot" ]; then
+    printf 'ERROR: Target %s already contains a forbidden boot/ directory — remove it or format the stick first!\n' "$MOUNT_DIR" >&2
+    exit 1
+fi
+
+# Prevent macOS AppleDouble (._*) metadata files on the FAT32 boot partition
+COPYFILE_DISABLE=1 cp -R "${TREE}/." "${MOUNT_DIR}/"
 if [ -n "$CONFIG_PATH" ]; then
     [ -f "$CONFIG_PATH" ] || { printf 'ERROR: Config file not found: %s\n' "$CONFIG_PATH" >&2; exit 1; }
     cp -f "$CONFIG_PATH" "${MOUNT_DIR}/wdmch-install.conf"

@@ -26,14 +26,26 @@ OUT_BIN="${BUILD_DIR}/sataboot-rootfs.bin"
 
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR/upstream-extract" "$WORK_DIR/root/bin" "$WORK_DIR/root/sbin" \
+         "$WORK_DIR/root/usr/bin" "$WORK_DIR/root/usr/sbin" \
          "$WORK_DIR/root/etc" "$WORK_DIR/root/lib/modules" "$WORK_DIR/root/dev" \
          "$WORK_DIR/root/proc" "$WORK_DIR/root/sys" "$WORK_DIR/root/tmp" \
          "$WORK_DIR/root/run" "$WORK_DIR/root/newroot" "$WORK_DIR/mods"
 
-# Extract static busybox + udhcpc script from verified upstream rescue initrd
+# Extract static busybox + udhcpc script from verified upstream rescue initrd.
+# Upstream image is zero-padded to 4 MiB, so gzip exit 2 ("trailing garbage ignored") is expected.
+gzip_rc=0
+gzip -dc "${UPSTREAM_DIR}/upstream-rescue.cpio.gz_pad.img" > "$WORK_DIR/upstream.cpio" 2>/dev/null || gzip_rc=$?
+if [ "$gzip_rc" -ne 0 ] && [ "$gzip_rc" -ne 2 ]; then
+    printf 'ERROR: Failed to decompress upstream rescue initrd (gzip exit %d)\n' "$gzip_rc" >&2
+    exit 1
+fi
+if [ ! -s "$WORK_DIR/upstream.cpio" ]; then
+    printf 'ERROR: Decompressed upstream rescue cpio is empty\n' >&2
+    exit 1
+fi
 (
     cd "$WORK_DIR/upstream-extract"
-    gzip -dc "${UPSTREAM_DIR}/upstream-rescue.cpio.gz_pad.img" 2>/dev/null | cpio -idmu --quiet 2>/dev/null || true
+    cpio -idmu --quiet < "$WORK_DIR/upstream.cpio"
 )
 
 if [ ! -x "$WORK_DIR/upstream-extract/bin/busybox" ]; then
@@ -42,8 +54,27 @@ if [ ! -x "$WORK_DIR/upstream-extract/bin/busybox" ]; then
 fi
 
 cp -a "$WORK_DIR/upstream-extract/bin/busybox" "$WORK_DIR/root/bin/busybox"
-# Copy existing busybox applet symlinks from upstream initrd
-find "$WORK_DIR/upstream-extract/bin" -maxdepth 1 -type l -exec cp -a {} "$WORK_DIR/root/bin/" \;
+# Copy existing busybox applet symlinks across all standard PATH directories
+for sdir in bin sbin usr/bin usr/sbin; do
+    if [ -d "$WORK_DIR/upstream-extract/${sdir}" ]; then
+        find "$WORK_DIR/upstream-extract/${sdir}" -maxdepth 1 -type l -exec cp -a {} "$WORK_DIR/root/${sdir}/" \;
+    fi
+done
+
+# Fail fast at build time if any applet required by /init is missing
+for req_applet in sh mount umount mkdir mknod insmod mdev sleep readlink blkid findfs switch_root devmem ip udhcpc sed head telnetd uname; do
+    found_applet=0
+    for sdir in bin sbin usr/bin usr/sbin; do
+        if [ -e "$WORK_DIR/root/${sdir}/${req_applet}" ] || [ -L "$WORK_DIR/root/${sdir}/${req_applet}" ]; then
+            found_applet=1
+            break
+        fi
+    done
+    if [ "$found_applet" -ne 1 ]; then
+        printf 'ERROR: Required BusyBox applet "%s" missing from sataboot initrd\n' "$req_applet" >&2
+        exit 1
+    fi
+done
 if [ -f "$WORK_DIR/upstream-extract/etc/udhcpc.script" ]; then
     cp -a "$WORK_DIR/upstream-extract/etc/udhcpc.script" "$WORK_DIR/root/etc/udhcpc.script"
 else
@@ -137,9 +168,26 @@ done
 
 mdev -s 2>/dev/null || true
 
+# Open RTD1295 USB clock gate (CRT 0x0c bit4) and drive rear USB port VBUS
+# (misc-gpio 19: dir @0x9801b100, out @0x9801b110), matching symops/monarch-6.18
+# v6.18.59 initramfs. Called ONLY after WDMCH_ROOT is mounted (or in fallback_rescue)
+# so attached USB drives never race internal SATA spin-up during boot.
+enable_usb_power() {
+    if [ -x /bin/busybox ]; then
+        v=$(/bin/busybox devmem 0x9800000c 2>/dev/null) &&
+            /bin/busybox devmem 0x9800000c 32 $((v | 0x10)) 2>/dev/null || true
+        v=$(/bin/busybox devmem 0x9801b100 2>/dev/null) &&
+            /bin/busybox devmem 0x9801b100 32 $((v | 0x80000)) 2>/dev/null || true
+        v=$(/bin/busybox devmem 0x9801b110 2>/dev/null) &&
+            /bin/busybox devmem 0x9801b110 32 $((v | 0x80000)) 2>/dev/null || true
+        echo "[wdmch-boot] USB clock gate & VBUS GPIO19 enabled."
+    fi
+}
+
 fallback_rescue() {
     echo "[wdmch-boot] ERROR: $1"
     echo "[wdmch-boot] Entering Network Rescue Fallback..."
+    enable_usb_power
     for ko in /lib/modules/usb-storage.ko /lib/modules/uas.ko; do
         [ -f "$ko" ] && insmod "$ko" 2>/dev/null || true
     done
@@ -147,12 +195,13 @@ fallback_rescue() {
     mkdir -p /dev/pts /etc
     mount -t devpts devpts /dev/pts 2>/dev/null || true
     [ -f /etc/passwd ] || echo "root::0:0:root:/:/bin/sh" > /etc/passwd
-    ip link set lo up 2>/dev/null || true
-    ip link set eth0 up 2>/dev/null || true
+    ip link set lo up 2>/dev/null || ifconfig lo 127.0.0.1 up 2>/dev/null || true
+    ip link set eth0 up 2>/dev/null || ifconfig eth0 up 2>/dev/null || true
     udhcpc -i eth0 -s /etc/udhcpc.script -t 8 -T 2 -n -q 2>/dev/null || true
     addr="$(ip -4 addr show eth0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)"
+    [ -n "$addr" ] || addr="$(ifconfig eth0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -n 1)"
     if [ -z "$addr" ]; then
-        ip addr add 192.168.1.222/24 dev eth0 2>/dev/null || true
+        ip addr add 192.168.1.222/24 dev eth0 2>/dev/null || ifconfig eth0 192.168.1.222 netmask 255.255.255.0 up 2>/dev/null || true
         addr="192.168.1.222"
     fi
     telnetd -l /bin/sh 2>/dev/null &
@@ -201,8 +250,13 @@ for cand in /sbin/init /lib/systemd/systemd /bin/init; do
 done
 [ -n "$INIT_BIN" ] || fallback_rescue "No executable init found on ${ROOT_DEV}"
 
+# Now that internal WDMCH_ROOT is mounted and validated, power the rear USB 3.0
+# port so udev/eudev in the installed OS can hotplug external USB storage cleanly.
+enable_usb_power
+
 echo "[wdmch-boot] Switching root -> ${INIT_BIN}"
-umount /proc /sys /dev 2>/dev/null || true
+umount /proc /sys 2>/dev/null || true
+mount --move /dev /newroot/dev 2>/dev/null || umount /dev 2>/dev/null || true
 exec switch_root /newroot "$INIT_BIN"
 fallback_rescue "switch_root failed unexpectedly"
 EOF

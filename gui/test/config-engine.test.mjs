@@ -146,3 +146,24 @@ test('warns when Alpine is selected with a dynamically linked glibc verona-tool'
   assert.equal(debianDyn.valid, true);
   assert.ok(!debianDyn.warnings.some((w) => w.code === 'verona_dynamic_alpine_warn'));
 });
+
+test('handles UTF-8 BOM, trailing comments after quotes, and rejects leading-zero octal uints', () => {
+  const raw =
+    '\uFEFFDISTRO="alpine324"   # trailing comment\r\n' +
+    "STATIC_DNS='1.1.1.1 9.9.9.9'  # dns comment\n" +
+    'INITIAL_ROOT_PASSWORD="secret#value" # hash inside quotes kept\n' +
+    'ROOT_SIZE_GB=20 # inline\n';
+  const parsed = configEngine.parseConfigText(raw);
+  assert.equal(parsed.DISTRO, 'alpine324');
+  assert.equal(parsed.STATIC_DNS, '1.1.1.1 9.9.9.9');
+  assert.equal(parsed.INITIAL_ROOT_PASSWORD, 'secret#value');
+  assert.equal(parsed.ROOT_SIZE_GB, 20);
+
+  const octalParsed = configEngine.parseConfigText('ROOT_SIZE_GB=020\n');
+  assert.equal(octalParsed.ROOT_SIZE_GB, '020');
+  const octalVal = configEngine.validateConfig(octalParsed, {
+    sshKeyContent: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host',
+  });
+  assert.equal(octalVal.valid, false);
+  assert.ok(octalVal.errors.some((e) => e.field === 'ROOT_SIZE_GB'));
+});

@@ -90,7 +90,8 @@ SSH_ALLOW_PASSWORD="no"
 # Leave empty to require setting a password manually or using SSH keys.
 INITIAL_ROOT_PASSWORD=""
 
-# Enable minimal nftables host firewall (allows SSH + LAN/Docker traffic).
+# Enable minimal nftables host firewall (allows SSH :22, automatic SMB :445 when
+# FILESHARING="ksmbd"|"samba", loopback, established, and container bridges).
 ENABLE_FIREWALL="yes"
 
 # --- Hardware & Performance Tuning (Kernel 6.18 LTS) ---

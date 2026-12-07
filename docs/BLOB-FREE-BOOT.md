@@ -29,5 +29,5 @@ By auditing WD's GPL U-Boot source code (`cmd_boot.c`, `rtk_plat_prepare_fw_imag
 
 ## `poweroff` vs `halt` in Minimal Rescue Environments
 
-- **Installed OS (Debian 13 / Alpine 3.24)**: `udev`/`eudev` automatically loads the four G2227 PMIC kernel modules (`pinctrl-single`, `i2c-rtk`, `g2227-mfd`, `g2227-regulator`), enabling `wdmc-poweroff` to cut all power rails cleanly to **0 W** without proprietary `bluecore.audio` (`AFW`).
+- **Installed OS (Debian 13 / Alpine 3.24)**: `udev`/`eudev` automatically loads the four G2227 PMIC kernel modules (`pinctrl-single`, `i2c-rtk`, `g2227-i2c`, `g2227-regulator`), enabling `wdmc-poweroff` to cut all power rails cleanly to **0 W** without proprietary `bluecore.audio` (`AFW`).
 - **Minimal Rescue Initrd (USB Rescue & SATA Fallback `sataboot-rootfs.bin`)**: To keep `rescue.root.sata.cpio.gz_pad.img` strictly within the bootloader's 4 MiB ceiling, the four PMIC modules are not loaded inside the minimal rescue initrd. Without AFW or the PMIC modules loaded, running `poweroff` from a blob-free rescue shell performs a clean Linux **`halt`** (filesystems are synced and the CPU halts, while the board remains powered until you unplug the barrel jack or run `reboot -f`). Optional inclusion of those four PMIC modules in the rescue initrd is tracked separately as a future enhancement.

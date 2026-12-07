@@ -85,9 +85,10 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 │   ├── lib-verona-check.sh          # Verifies static ELF linking (Alpine musl guard) & kernel ZRAM config
 │   ├── gen-clean-fwtable.py         # Clean-room VERONA FW_TABLE (p1) generator (zero proprietary blobs!)
 │   ├── build-clean-boot-parts.sh    # Generates clean-room FW_TABLE + p18 CONFIG FAT32 (bootConfig)
-│   ├── build-sataboot-initrd.sh     # Builds clean SATA boot initrd (LABEL=WDMCH_ROOT + 25s HDD spin-up + rescue)
-│   ├── build-rescue-initrd.sh       # Builds USB rescue installer initrd
-│   ├── build-rootfs-debian13.sh     # Builds minimal Debian 13 (Trixie) ARM64 rootfs
+│   ├── build-sataboot-initrd.sh     # Builds clean SATA boot initrd (LABEL=WDMCH_ROOT + 25s HDD spin-up + USB VBUS + rescue)
+│   ├── build-rescue-initrd.sh       # Builds USB rescue installer initrd (4 MiB U-Boot contract)
+│   ├── build-rescue-tools.sh        # Packages ARM64 sfdisk/lsblk/mkfs into payload/rescue-tools.tar.xz
+│   ├── build-rootfs-debian13.sh     # Builds minimal Debian 13 (Trixie) ARM64 rootfs (systemd-resolved nostub)
 │   ├── build-rootfs-alpine.sh       # Builds minimal Alpine 3.24 ARM64 rootfs (with PMIC module loading)
 │   ├── extract-vendor-blobs.sh      # Extracts & verifies user-supplied WD firmware blobs (never in Git)
 │   ├── assemble-usb-tree.sh         # Packages the complete FAT32 USB tree + manifest
@@ -113,10 +114,11 @@ Full compatibility notes, thermals, PSU spin-up ratings, and USB-SATA adapter ad
 ├── provisioning/                    # Idempotent first-boot provisioning modules
 │   ├── firstboot-runner.sh          # One-shot first-boot orchestrator (/var/log/wdmch-firstboot.log)
 │   ├── pstore-save-common.sh        # Archives ramoops panic dumps & last-console (/var/log/wdmch-pstore/) on boot
-│   ├── debian/                      # base-tuning (ZRAM fallback, fstrim auto, HDD spindown, pstore), native systemd watchdog, docker, podman, ksmbd, samba, kopia, firewall
-│   └── alpine/                      # base-tuning (OpenRC + PMIC + ZRAM fallback + fstrim + HDD spindown + pstore), BusyBox watchdog, docker, ksmbd, firewall
+│   ├── usb-automount-common.sh      # Installs /mnt/usb/<label> hot-plug automounter & wdmch-usb-eject
+│   ├── debian/                      # base-tuning (ZRAM fallback, fstrim auto, HDD spindown, pstore), native systemd watchdog, docker, podman, ksmbd, samba, kopia, firewall, usb-automount
+│   └── alpine/                      # base-tuning (OpenRC + PMIC + ZRAM fallback + fstrim + HDD spindown + pstore), BusyBox watchdog, docker, ksmbd, firewall, usb-automount
 ├── docs/                            # Technical documentation & hardware compatibility specs
-├── tests/                           # Automated CI tests (config, SSD/HDD partition math, sfdisk, guards, Phase 1 fixes)
+├── tests/                           # Automated CI tests (config, SSD/HDD partition math, sfdisk, guards, Phase 1 & audit regressions)
 └── .github/workflows/               # ShellCheck, automated tests, and reproducible release builds
 ```
 

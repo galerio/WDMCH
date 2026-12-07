@@ -18,9 +18,20 @@ TARGET_BYTES=4194304
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR/root"
 
+# Upstream image is zero-padded to 4 MiB, so gzip exit 2 ("trailing garbage ignored") is expected.
+gzip_rc=0
+gzip -dc "${UPSTREAM_DIR}/upstream-rescue.cpio.gz_pad.img" > "$WORK_DIR/upstream.cpio" 2>/dev/null || gzip_rc=$?
+if [ "$gzip_rc" -ne 0 ] && [ "$gzip_rc" -ne 2 ]; then
+    printf 'ERROR: Failed to decompress upstream rescue initrd (gzip exit %d)\n' "$gzip_rc" >&2
+    exit 1
+fi
+if [ ! -s "$WORK_DIR/upstream.cpio" ]; then
+    printf 'ERROR: Decompressed upstream rescue cpio is empty\n' >&2
+    exit 1
+fi
 (
     cd "$WORK_DIR/root"
-    gzip -dc "${UPSTREAM_DIR}/upstream-rescue.cpio.gz_pad.img" 2>/dev/null | cpio -idmu --quiet 2>/dev/null || true
+    cpio -idmu --quiet < "$WORK_DIR/upstream.cpio"
 )
 
 # Install our declarative installer into /usr/local/sbin inside the rescue initrd
@@ -31,6 +42,20 @@ ln -sf wdmch-update                                        "$WORK_DIR/root/usr/l
 cp -a "${REPO_ROOT}/installer/backup-vendor-firmware.sh"   "$WORK_DIR/root/usr/local/sbin/backup-vendor-firmware.sh"
 cp -a "${REPO_ROOT}/installer/lib/"*.sh                    "$WORK_DIR/root/usr/local/sbin/lib/"
 chmod 0755 "$WORK_DIR/root/usr/local/sbin/"*.sh "$WORK_DIR/root/usr/local/sbin/wdmch-update" "$WORK_DIR/root/usr/local/sbin/lib/"*.sh
+
+# Also expose commands in /bin so they work even if a non-login shell uses default PATH
+mkdir -p "$WORK_DIR/root/bin"
+for cmd in install-wdmch.sh wdmch-update wdmch-update.sh backup-vendor-firmware.sh mount-usb.sh; do
+    ln -sf "/usr/local/sbin/${cmd}" "$WORK_DIR/root/bin/${cmd}"
+done
+
+# Login-shell wrapper for telnetd (BusyBox telnetd -l /bin/sh spawns a non-login
+# shell that skips /etc/profile; invoking /bin/sh -l ensures PATH & banner load!)
+cat > "$WORK_DIR/root/bin/wdmch-shell" <<'EOF'
+#!/bin/sh
+exec /bin/sh -l
+EOF
+chmod 0755 "$WORK_DIR/root/bin/wdmch-shell"
 
 # Convenience mount helper called on rescue login or manually
 cat > "$WORK_DIR/root/usr/local/sbin/mount-usb.sh" <<'EOF'
@@ -68,6 +93,35 @@ echo "  Upgrade : install-wdmch.sh --upgrade-boot-only --dry-run"
 echo "  Backup  : backup-vendor-firmware.sh"
 echo ""
 EOF
+
+# Patch upstream /init so telnetd & serial console spawn login shells (loading
+# /etc/profile) and mount-usb.sh runs automatically once SATA/USB settle.
+if [ -f "$WORK_DIR/root/init" ]; then
+    python3 - "$WORK_DIR/root/init" <<'PYEOF'
+import sys
+
+path = sys.argv[1]
+txt = open(path, "r", encoding="utf-8").read()
+
+if "telnetd -l /bin/sh" in txt:
+    txt = txt.replace("telnetd -l /bin/sh", "telnetd -l /bin/wdmch-shell")
+if "\nwait_for_sata_disk\n" in txt:
+    txt = txt.replace(
+        "\nwait_for_sata_disk\n",
+        "\nwait_for_sata_disk\n/usr/local/sbin/mount-usb.sh 2>/dev/null || true\n",
+        1,
+    )
+if "\n/bin/sh -i\n" in txt:
+    txt = txt.replace("\n/bin/sh -i\n", "\n/bin/sh -l\n")
+
+open(path, "w", encoding="utf-8", newline="\n").write(txt)
+PYEOF
+    chmod 0755 "$WORK_DIR/root/init"
+    if ! grep -q '/bin/wdmch-shell' "$WORK_DIR/root/init"; then
+        printf 'ERROR: Failed to patch telnetd login wrapper in rescue /init\n' >&2
+        exit 1
+    fi
+fi
 
 TMP_GZ="${WORK_DIR}/rescue.cpio.gz"
 (

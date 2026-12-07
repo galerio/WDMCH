@@ -59,6 +59,29 @@ function runSpawnStream(cmd, args, { env = process.env, onLog, signal } = {}) {
   });
 }
 
+function stageCoreRootForLinuxElevation(coreRoot, jobDir) {
+  const insideFuseAppImage =
+    Boolean(process.env.APPIMAGE) ||
+    coreRoot.startsWith('/tmp/.mount_') ||
+    coreRoot.includes('/.mount_');
+  if (!insideFuseAppImage) {
+    return coreRoot;
+  }
+
+  const stagedRoot = path.join(jobDir, 'wdmch-core');
+  fs.mkdirSync(stagedRoot, { recursive: true });
+
+  for (const rel of ['builder', path.join('installer', 'lib'), path.join('installer', 'wdmch-update.sh'), 'config']) {
+    const src = path.join(coreRoot, rel);
+    if (fs.existsSync(src)) {
+      const dst = path.join(stagedRoot, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(src, dst, { recursive: true });
+    }
+  }
+  return stagedRoot;
+}
+
 async function runWindowsElevatedPowerShell({ scriptPath, psParams, onLog, signal, jobDir }) {
   const logFile = path.join(jobDir, 'elevated.log');
   const exitFile = path.join(jobDir, 'elevated.exit');
@@ -76,20 +99,25 @@ async function runWindowsElevatedPowerShell({ scriptPath, psParams, onLog, signa
     '$ErrorActionPreference = "Continue"',
     `$logPath = ${quotePsSingle(logFile)}`,
     `$exitPath = ${quotePsSingle(exitFile)}`,
-    '$code = 1',
+    '$utf8NoBom = New-Object System.Text.UTF8Encoding($false)',
+    'function Write-Utf8Log([string]$line) {',
+    '  [System.IO.File]::AppendAllText($logPath, $line + "`n", $utf8NoBom)',
+    '}',
+    '$code = 0',
+    '$global:LASTEXITCODE = 0',
     'try {',
-    `  & ${quotePsSingle(scriptPath)} ${paramPairs} *>&1 | Tee-Object -FilePath $logPath`,
-    '  if ($LASTEXITCODE -ne $null) { $code = $LASTEXITCODE } else { $code = 0 }',
+    `  & ${quotePsSingle(scriptPath)} ${paramPairs} *>&1 | ForEach-Object { Write-Utf8Log ($_.ToString()) }`,
+    '  if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }',
     '} catch {',
-    '  $_ | Out-String | Add-Content -Path $logPath',
+    '  Write-Utf8Log ($_ | Out-String)',
     '  $code = 1',
     '} finally {',
-    '  [System.IO.File]::WriteAllText($exitPath, "$code")',
+    '  [System.IO.File]::WriteAllText($exitPath, "$code", $utf8NoBom)',
     '}',
     '',
   ].join('\r\n');
 
-  fs.writeFileSync(runnerPs1, wrapperBody, 'utf8');
+  fs.writeFileSync(runnerPs1, `\uFEFF${wrapperBody}`, 'utf8');
 
   let readOffset = 0;
   let partial = '';
@@ -245,18 +273,10 @@ async function runOperation({
 
     if (mode === 'usb') {
       if (action === 'dry-run') {
-        const layoutPreview = computeLayout({
-          totalBytes: target.sizeBytes,
-          detectedDiskType: config.DISK_TYPE === 'hdd' ? 'hdd' : 'ssd',
-          detectedDiskSource: 'preview',
-          config,
-        });
-        onLog(`[dry-run] USB target: ${target.model} (${target.devicePath})`);
+        onLog(`[dry-run] USB target: ${target.model} (${target.devicePath}, ${target.sizeGiB} GiB)`);
         onLog(`[dry-run] USB format needed: ${formatUsb || !target.usbState?.readyFat32Mbr ? 'YES (MBR + FAT32)' : 'NO (keep existing FAT32)'}`);
         onLog(`[dry-run] Kit verified at: ${kitDir}`);
-        if (layoutPreview.ok) {
-          onLog(`[dry-run] Config validated (${config.DISTRO}, root=${config.ROOT_SIZE_GB}G, data=${config.DATA_FS})`);
-        }
+        onLog(`[dry-run] Config validated (distro=${config.DISTRO}, disk=${config.DISK_TYPE}, root=${config.ROOT_SIZE_GB}G, data=${config.DATA_FS}, net=${config.NET_MODE})`);
         onProgress({ stage: 'done', percent: 100 });
         return { ok: true, dryRun: true, target };
       }
@@ -291,8 +311,10 @@ async function runOperation({
           await runSpawnStream('powershell.exe', cliArgs, { onLog, signal });
         }
       } else if (process.platform === 'linux') {
-        const scriptPath = path.join(coreRoot, 'builder', 'prepare-usb.sh');
         const needsFormat = formatUsb || !target.usbState?.readyFat32Mbr;
+        const effectiveCoreRoot =
+          needsFormat && !envInfo?.isAdmin ? stageCoreRootForLinuxElevation(coreRoot, jobDir) : coreRoot;
+        const scriptPath = path.join(effectiveCoreRoot, 'builder', 'prepare-usb.sh');
         const args = [scriptPath, '--tree', kitDir, '--config', confPath, '--no-auto-fetch'];
         if (sshPath) args.push('--ssh-keys', sshPath);
         if (needsFormat) {
@@ -350,7 +372,8 @@ async function runOperation({
           await runSpawnStream('powershell.exe', cliArgs, { onLog, signal });
         }
       } else if (process.platform === 'linux') {
-        const scriptPath = path.join(coreRoot, 'builder', 'flash-disk-direct.sh');
+        const effectiveCoreRoot = !envInfo?.isAdmin ? stageCoreRootForLinuxElevation(coreRoot, jobDir) : coreRoot;
+        const scriptPath = path.join(effectiveCoreRoot, 'builder', 'flash-disk-direct.sh');
         const args = [
           scriptPath,
           '--device',

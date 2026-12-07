@@ -121,17 +121,22 @@ guard_host_disk() {
         exit 1
     fi
 
-    # Check every critical host mountpoint's underlying parent disk
+    # Check every critical host mountpoint's full underlying disk stack (LVM/LUKS/mdadm safe)
     if command -v lsblk >/dev/null 2>&1; then
-        for mp in / /boot /boot/efi /home /var; do
-            local src pk
-            src="$(findmnt -n -o SOURCE "$mp" 2>/dev/null || true)"
+        for mp in / /boot /boot/efi /home /var /usr; do
+            local src ancestors anc
+            src="$(findmnt -n -o SOURCE "$mp" 2>/dev/null | sed 's/\[.*\]$//' || true)"
             [ -n "$src" ] || continue
-            pk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n 1 || true)"
-            if [ -n "$pk" ] && [ "/dev/${pk}" = "$real_dev" ]; then
-                printf 'SAFETY GUARD: Refusing to wipe %s — it hosts your PC mount %s!\n' "$real_dev" "$mp" >&2
-                exit 1
+            ancestors="$(lsblk -s -no NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" { print $1 }' || true)"
+            if [ -z "$ancestors" ]; then
+                ancestors="$(lsblk -no PKNAME "$src" 2>/dev/null || true)"
             fi
+            for anc in $ancestors; do
+                if [ "/dev/${anc}" = "$real_dev" ]; then
+                    printf 'SAFETY GUARD: Refusing to wipe %s — it hosts your PC mount %s!\n' "$real_dev" "$mp" >&2
+                    exit 1
+                fi
+            done
         done
     fi
 
@@ -148,9 +153,10 @@ guard_host_disk() {
         exit 1
     fi
 
-    # Refuse if any partition on target is currently mounted
+    # Refuse if any partition on target is currently mounted (exact disk/partition match;
+    # avoids prefix collisions like /dev/loop1 vs /dev/loop10 or /dev/sda vs /dev/sdaa1)
     if [ -r /proc/mounts ]; then
-        if awk -v d="$real_dev" 'index($1, d) == 1 { found=1 } END { exit(found ? 0 : 1) }' /proc/mounts; then
+        if awk -v d="$real_dev" 'BEGIN { pre = (d ~ /[0-9]$/ ? "^" d "p[0-9]+$" : "^" d "[0-9]+$") } ($1 == d || $1 ~ pre) { found=1 } END { exit(found ? 0 : 1) }' /proc/mounts; then
             printf 'SAFETY GUARD: %s has mounted partition(s). Unmount them first.\n' "$real_dev" >&2
             exit 1
         fi
@@ -212,11 +218,11 @@ set_root_password_offline() {
     local hash=""
     if command -v openssl >/dev/null 2>&1; then
         hash="$(printf '%s' "$plain" | openssl passwd -6 -stdin)"
-    elif command -v python3 >/dev/null 2>&1; then
-        hash="$(python3 -c 'import crypt, sys; print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_SHA512)))' "$plain")"
+    elif command -v mkpasswd >/dev/null 2>&1; then
+        hash="$(printf '%s' "$plain" | mkpasswd -m sha-512 --stdin)"
     else
-        printf 'WARN: Neither openssl nor python3 available to hash INITIAL_ROOT_PASSWORD.\n' >&2
-        return 0
+        printf 'ERROR: Neither openssl nor mkpasswd is available to hash INITIAL_ROOT_PASSWORD.\n' >&2
+        return 1
     fi
     awk -F: -v OFS=: -v h="$hash" '$1 == "root" { $2 = h } { print }' \
         "${target_mnt}/etc/shadow" > "${target_mnt}/etc/shadow.tmp"
@@ -306,6 +312,11 @@ fi
 
 if [ "$SSH_ALLOW_PASSWORD" = "no" ] && { [ -z "$SSH_KEYS_PATH" ] || [ ! -s "$SSH_KEYS_PATH" ]; }; then
     printf 'ERROR: SSH_ALLOW_PASSWORD="no" but no SSH public keys file found (pass --ssh-keys FILE).\n' >&2
+    exit 1
+fi
+if [ "$SSH_ALLOW_PASSWORD" = "yes" ] && [ -z "$INITIAL_ROOT_PASSWORD" ] && { [ -z "$SSH_KEYS_PATH" ] || [ ! -s "$SSH_KEYS_PATH" ]; }; then
+    printf 'ERROR: SSH_ALLOW_PASSWORD="yes" with empty INITIAL_ROOT_PASSWORD and no SSH keys would lock out root login.\n' >&2
+    printf '       Set INITIAL_ROOT_PASSWORD or provide --ssh-keys FILE.\n' >&2
     exit 1
 fi
 
@@ -550,8 +561,13 @@ if [ "$DISTRO" = "debian13" ]; then
             printf '[Match]\nName=eth0\n\n[Network]\nAddress=%s\nGateway=%s\n' "$STATIC_IP" "$STATIC_GW"
             for dns in $STATIC_DNS; do printf 'DNS=%s\n' "$dns"; done
         } > "${TARGET_MNT}/etc/systemd/network/10-eth0.network"
+        # Fallback for older rootfs tarballs without systemd-resolved symlink
+        if [ ! -L "${TARGET_MNT}/etc/resolv.conf" ]; then
+            : > "${TARGET_MNT}/etc/resolv.conf"
+            for dns in $STATIC_DNS; do printf 'nameserver %s\n' "$dns" >> "${TARGET_MNT}/etc/resolv.conf"; done
+        fi
     fi
-    printf 'pinctrl-single\ni2c-rtk\ng2227-mfd\ng2227-regulator\n' \
+    printf 'pinctrl-single\ni2c-rtk\ng2227-i2c\ng2227-regulator\n' \
         > "${TARGET_MNT}/etc/modules-load.d/wdmch-pmic.conf"
 elif [ "$DISTRO" = "alpine324" ]; then
     mkdir -p "${TARGET_MNT}/etc/network"
@@ -566,7 +582,7 @@ elif [ "$DISTRO" = "alpine324" ]; then
         : > "${TARGET_MNT}/etc/resolv.conf"
         for dns in $STATIC_DNS; do printf 'nameserver %s\n' "$dns" >> "${TARGET_MNT}/etc/resolv.conf"; done
     fi
-    printf 'pinctrl-single\ni2c-rtk\ng2227-mfd\ng2227-regulator\n' >> "${TARGET_MNT}/etc/modules"
+    printf 'pinctrl-single\ni2c-rtk\ng2227-i2c\ng2227-regulator\n' >> "${TARGET_MNT}/etc/modules"
 fi
 
 install -m 0755 "${TREE_DIR}/payload/verona-tool" "${TARGET_MNT}/usr/local/sbin/verona-tool"
@@ -579,17 +595,24 @@ fi
 # Record installed kernel/kit metadata for wdmch-update --check / --prune-modules
 rel_kver="$(ls -1 "${TARGET_MNT}/lib/modules" 2>/dev/null | head -n 1 || printf '6.18.59')"
 rel_ktag="v${rel_kver}"
+rel_kittag="$rel_ktag"
 rel_vtag="v1.0"
 if [ -r "${TREE_DIR}/manifest.json" ]; then
     mj_ktag="$(awk '/"kernel_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${TREE_DIR}/manifest.json" || true)"
+    mj_rtag="$(awk '/"release_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${TREE_DIR}/manifest.json" || true)"
     mj_vtag="$(awk '/"verona_tag"/ { gsub(/^[^:]*:[ \t]*"|"[ \t]*,?[ \t]*$/, ""); print; exit }' "${TREE_DIR}/manifest.json" || true)"
     [ -n "$mj_ktag" ] && rel_ktag="$mj_ktag"
     [ -n "$mj_vtag" ] && rel_vtag="$mj_vtag"
+    if [ -n "$mj_rtag" ]; then
+        rel_kittag="$mj_rtag"
+    else
+        rel_kittag="$rel_ktag"
+    fi
 fi
 cat > "${TARGET_MNT}/etc/wdmch-release" <<EOF
 WDMCH_KERNEL_RELEASE="${rel_kver}"
 WDMCH_KERNEL_TAG="${rel_ktag}"
-WDMCH_KIT_TAG="${rel_ktag}"
+WDMCH_KIT_TAG="${rel_kittag}"
 WDMCH_VERONA_TAG="${rel_vtag}"
 WDMCH_DISTRO="${DISTRO}"
 WDMCH_BOOT_META_MODE="${BOOT_META_MODE}"

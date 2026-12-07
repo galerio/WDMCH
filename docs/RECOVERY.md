@@ -15,7 +15,7 @@ The WDMCH U-Boot bootloader always supports USB rescue boot without touching you
 
 ## 2. Automatic SATA Initrd Network Rescue Fallback
 
-Our `sataboot-rootfs.bin` flashed to SATA includes an automatic fallback: if `LABEL=WDMCH_ROOT` cannot be found or mounted (e.g. corrupted filesystem or broken `/sbin/init`), the initrd automatically brings up `eth0` via DHCP (fallback `192.168.1.222`) and launches a rescue telnet shell — even with no USB stick attached.
+Our `sataboot-rootfs.bin` flashed to SATA includes an automatic fallback: if `LABEL=WDMCH_ROOT` cannot be found or mounted (e.g. corrupted filesystem or broken `/sbin/init`), the initrd enables rear USB 5 V VBUS power, brings up `eth0` via DHCP (fallback `192.168.1.222`), and launches a rescue telnet shell — even with no USB stick attached. When running `backup-vendor-firmware.sh` from USB rescue to save partitions onto `/mnt`, it automatically remounts `/mnt` read-write for the duration of the backup and restores read-only mode on exit.
 
 ### Automatic `pstore` / `ramoops` Crash Logs (`/var/log/wdmch-pstore/`)
 

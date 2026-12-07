@@ -88,7 +88,7 @@ Our PowerShell wrapper automates everything safely:
    ```
 2. Inside WSL2, install the required utilities once:
    ```bash
-   sudo apt update && sudo apt install -y fdisk e2fsprogs btrfs-progs xz-utils util-linux golang-go openssl
+   sudo apt update && sudo apt install -y fdisk e2fsprogs btrfs-progs xz-utils util-linux golang-go openssl python3
    ```
 
 ### Steps (Run PowerShell as Administrator)

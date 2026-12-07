@@ -61,6 +61,22 @@ jobs:
             exit 1
           fi
 
+      - name: Verify executable bits on CLI scripts & test suites
+        run: |
+          bad_modes=""
+          for f in builder/*.sh installer/*.sh provisioning/firstboot-runner.sh provisioning/*/*.sh tests/test-*.sh; do
+            case "$f" in
+              builder/lib-*.sh) continue ;;
+            esac
+            if [ ! -x "$f" ]; then
+              bad_modes="${bad_modes} ${f}"
+            fi
+          done
+          if [ -n "$bad_modes" ]; then
+            echo "ERROR: Scripts missing executable (+x) permission:${bad_modes}"
+            exit 1
+          fi
+
       - name: Run ShellCheck & Python syntax check
         run: |
           make lint

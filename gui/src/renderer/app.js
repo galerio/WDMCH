@@ -18,8 +18,9 @@ const state = {
   config: null,
   sshKeyContent: '',
   passwordConfirm: '',
-  validation: { valid: true, errors: [], warnings: [] },
+  validation: { valid: false, errors: [], warnings: [] },
   layout: null,
+  layoutReqSeq: 0,
   disksScannedForMode: null,
   dryRunPassedSignature: null,
   kitTooltipOpen: false,
@@ -59,6 +60,15 @@ function getArrayTranslation(key) {
   return Array.isArray(cur) ? cur : [];
 }
 
+function updateThemeButton() {
+  const btn = $('btn-theme');
+  if (!btn) return;
+  const label = state.theme === 'dark' ? t('app.themeLight') : t('app.themeDark');
+  btn.textContent = state.theme === 'dark' ? '☀️' : '🌙';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+}
+
 function applyI18nToDom() {
   document.documentElement.lang = state.localeCode;
   document.title = t('app.title');
@@ -70,6 +80,13 @@ function applyI18nToDom() {
   if (pasteBox) {
     pasteBox.placeholder = t('step3.access.pasteKeyPlaceholder');
   }
+  const detectedSel = $('ssh-detected-select');
+  if (detectedSel) {
+    const detLabel = t('step3.access.detectedKeys');
+    detectedSel.title = detLabel;
+    detectedSel.setAttribute('aria-label', detLabel);
+  }
+  updateThemeButton();
   if (state.appInfo) {
     $('link-author').textContent = t('app.footerAuthor', { author: state.appInfo.author });
   }
@@ -329,6 +346,10 @@ function setStep(nextStep) {
 
 function updateNavButtons() {
   const nextBtn = $('btn-next');
+  const pill4 = document.querySelector('.step-pill[data-step="4"]');
+  if (pill4) {
+    pill4.disabled = !state.mode || !getSelectedDisk() || !state.validation.valid || !state.layout?.ok;
+  }
   if (state.step === 1) {
     nextBtn.disabled = !state.mode;
   } else if (state.step === 2) {
@@ -724,12 +745,17 @@ function readFormIntoConfig() {
 }
 
 async function recomputeConfigAndLayout() {
-  const val = await window.wdmch.config.validate(state.config, state.sshKeyContent);
-  if (state.config.SSH_ALLOW_PASSWORD === 'yes' && state.config.INITIAL_ROOT_PASSWORD !== state.passwordConfirm) {
+  const reqId = ++state.layoutReqSeq;
+  const cfgSnapshot = { ...state.config };
+  const sshSnapshot = state.sshKeyContent;
+  const pwdConfirmSnapshot = state.passwordConfirm;
+
+  const val = await window.wdmch.config.validate(cfgSnapshot, sshSnapshot);
+  if (reqId !== state.layoutReqSeq) return;
+  if (cfgSnapshot.SSH_ALLOW_PASSWORD === 'yes' && cfgSnapshot.INITIAL_ROOT_PASSWORD !== pwdConfirmSnapshot) {
     val.errors.push({ field: 'INITIAL_ROOT_PASSWORD', code: 'password_mismatch', params: {} });
     val.valid = false;
   }
-  state.validation = val;
 
   const selected = getSelectedDisk();
   const totalBytes =
@@ -737,16 +763,20 @@ async function recomputeConfigAndLayout() {
       ? selected.sizeBytes
       : state.previewSizeGiB * 1024 * 1024 * 1024;
   const detectedDiskType =
-    state.mode === 'direct' && selected ? selected.detectedMediaType : state.config.DISK_TYPE === 'hdd' ? 'hdd' : 'ssd';
+    state.mode === 'direct' && selected ? selected.detectedMediaType : cfgSnapshot.DISK_TYPE === 'hdd' ? 'hdd' : 'ssd';
   const detectedDiskSource =
     state.mode === 'direct' && selected ? selected.detectedMediaSource : 'preview';
 
-  state.layout = await window.wdmch.layout.compute({
+  const layout = await window.wdmch.layout.compute({
     totalBytes,
     detectedDiskType,
     detectedDiskSource,
-    config: state.config,
+    config: cfgSnapshot,
   });
+  if (reqId !== state.layoutReqSeq) return;
+
+  state.validation = val;
+  state.layout = layout;
 
   if (state.layout?.ok && state.layout.bounds) {
     $('cfg-root-slider').max = Math.min(256, state.layout.bounds.maxRootGiB);
@@ -873,19 +903,28 @@ async function renderStep4() {
   const grid = $('summary-grid');
   grid.innerHTML = '';
 
+  const yesNo = (v) => (v === 'yes' ? t('step4.valYes') : t('step4.valNo'));
   const tiles = [
     [t('step4.summaryMethod'), state.mode === 'usb' ? t('step1.usb.title') : t('step1.direct.title')],
     [t('step4.summaryTarget'), disk ? `${disk.model} (${disk.sizeGiB} GiB · ${disk.devicePath})` : '-'],
-    [t('step4.summaryDistro'), c.DISTRO === 'debian13' ? 'Debian 13 "Trixie" ARM64' : 'Alpine Linux 3.24 ARM64'],
+    [t('step4.summaryDistro'), c.DISTRO === 'debian13' ? t('step3.distro.debianTitle') : t('step3.distro.alpineTitle')],
     [
       t('step4.summaryStorage'),
       state.layout?.ok
-        ? `${state.layout.policy.diskType.toUpperCase()} · Root ${c.ROOT_SIZE_GB}G · OP ${state.layout.opActualPct.toFixed(1)}%`
+        ? t('step4.summaryValStorage', {
+            diskType: state.layout.policy.diskType.toUpperCase(),
+            rootGb: c.ROOT_SIZE_GB,
+            opPct: state.layout.opActualPct.toFixed(1),
+          })
         : '-',
     ],
     [
       t('step4.summaryAccess'),
-      `${state.sshKeyContent.trim() ? 'SSH Key' : 'No SSH Key'} · Password=${c.SSH_ALLOW_PASSWORD} · Firewall=${c.ENABLE_FIREWALL}`,
+      t('step4.summaryValAccess', {
+        ssh: state.sshKeyContent.trim() ? t('step4.valSshKey') : t('step4.valNoSshKey'),
+        pwd: yesNo(c.SSH_ALLOW_PASSWORD),
+        fw: yesNo(c.ENABLE_FIREWALL),
+      }),
     ],
     [
       t('step4.summaryNetwork'),
@@ -893,11 +932,19 @@ async function renderStep4() {
     ],
     [
       t('step4.summaryBundles'),
-      `Runtime: ${c.CONTAINER_RUNTIME} · SMB: ${c.FILESHARING}${c.ENABLE_USB_AUTOMOUNT === 'yes' ? ' · USB Auto-Mount' : ''}`,
+      t('step4.summaryValBundles', {
+        runtime: c.CONTAINER_RUNTIME,
+        smb: c.FILESHARING,
+        usb: c.ENABLE_USB_AUTOMOUNT === 'yes' ? ` · ${t('step4.valUsbAutomount')}` : '',
+      }),
     ],
     [
       t('step4.summaryTuning'),
-      `ZRAM: ${c.ENABLE_ZRAM === 'yes' ? `${c.ZRAM_SIZE_MB} MiB (${c.ZRAM_ALGO})` : 'no'} · ${c.CPU_GOVERNOR} · Watchdog: ${c.ENABLE_WATCHDOG}`,
+      t('step4.summaryValTuning', {
+        zram: c.ENABLE_ZRAM === 'yes' ? `${c.ZRAM_SIZE_MB} MiB (${c.ZRAM_ALGO})` : t('step4.valNo'),
+        gov: c.CPU_GOVERNOR,
+        wd: yesNo(c.ENABLE_WATCHDOG),
+      }),
     ],
   ];
 
@@ -916,11 +963,15 @@ async function renderStep4() {
 
   renderPartitionViz();
 
-  const serialized = await window.wdmch.config.serialize({
-    ...c,
-    INITIAL_ROOT_PASSWORD: c.INITIAL_ROOT_PASSWORD ? '********' : '',
-  });
-  $('preview-conf-pre').textContent = serialized;
+  try {
+    const serialized = await window.wdmch.config.serialize({
+      ...c,
+      INITIAL_ROOT_PASSWORD: c.INITIAL_ROOT_PASSWORD ? '********' : '',
+    });
+    $('preview-conf-pre').textContent = serialized;
+  } catch (err) {
+    $('preview-conf-pre').textContent = `# Error: ${err.message}`;
+  }
   $('preview-sfdisk-pre').textContent = state.layout?.sfdiskPreview || '';
 
   const needsDangerFormat = state.mode === 'direct' || state.usbWriteMode === 'format' || !disk?.usbState?.readyFat32Mbr;
@@ -957,10 +1008,16 @@ async function startExecution(action) {
   $('btn-back').disabled = true;
 
   const execPanel = $('exec-panel');
+  const cancelBtn = $('btn-exec-cancel');
   const logEl = $('exec-log');
   const fillEl = $('exec-progress-fill');
   const nextBox = $('next-steps-box');
   execPanel.classList.remove('hidden');
+  if (cancelBtn) {
+    cancelBtn.classList.remove('hidden');
+    cancelBtn.disabled = false;
+    cancelBtn.textContent = t('step4.cancelExec');
+  }
   nextBox.classList.add('hidden');
   nextBox.innerHTML = '';
   logEl.textContent = '';
@@ -1017,6 +1074,11 @@ async function startExecution(action) {
     state.running = false;
     $('btn-dry-run').disabled = false;
     $('btn-back').disabled = false;
+    if (cancelBtn) {
+      cancelBtn.classList.add('hidden');
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = t('step4.cancelExec');
+    }
     updateDryRunGateUi();
   }
 }
@@ -1073,7 +1135,7 @@ function bindEvents() {
   $('btn-theme').addEventListener('click', () => {
     state.theme = state.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
-    $('btn-theme').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+    updateThemeButton();
   });
 
   $('btn-credits').addEventListener('click', () => {
@@ -1128,8 +1190,17 @@ function bindEvents() {
   $('btn-next').addEventListener('click', () => setStep(Math.min(4, state.step + 1)));
 
   // Step 1
-  $('card-method-usb').addEventListener('click', () => selectMethod('usb'));
-  $('card-method-direct').addEventListener('click', () => selectMethod('direct'));
+  const bindCardActivate = (el, mode) => {
+    el.addEventListener('click', () => selectMethod(mode));
+    el.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        selectMethod(mode);
+      }
+    });
+  };
+  bindCardActivate($('card-method-usb'), 'usb');
+  bindCardActivate($('card-method-direct'), 'direct');
 
   $('btn-kit-info').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1277,11 +1348,9 @@ function bindEvents() {
     'cfg-blkdiscard', 'cfg-fstrim', 'cfg-spindown', 'cfg-journald', 'cfg-watchdog',
   ];
   for (const id of formIds) {
-    $(id).addEventListener('input', () => {
-      readFormIntoConfig();
-      recomputeConfigAndLayout();
-    });
-    $(id).addEventListener('change', () => {
+    const el = $(id);
+    const evt = el.tagName.toLowerCase() === 'select' || el.type === 'checkbox' ? 'change' : 'input';
+    el.addEventListener(evt, () => {
       readFormIntoConfig();
       recomputeConfigAndLayout();
     });
@@ -1314,7 +1383,9 @@ function bindEvents() {
   $('btn-reset-defaults').addEventListener('click', async () => {
     state.config = await window.wdmch.config.getDefaults();
     state.config.TIMEZONE = state.appInfo?.defaultTimezone || 'UTC';
+    state.passwordConfirm = '';
     state.storageManual = false;
+    state.dryRunPassedSignature = null;
     $('btn-storage-auto').classList.add('active');
     $('btn-storage-manual').classList.remove('active');
     $('storage-manual-fields').classList.add('hidden');
@@ -1327,7 +1398,9 @@ function bindEvents() {
       const res = await window.wdmch.config.importFile();
       if (!res.canceled && res.config) {
         state.config = res.config;
+        state.passwordConfirm = res.config.INITIAL_ROOT_PASSWORD || '';
         state.storageManual = true;
+        state.dryRunPassedSignature = null;
         $('btn-storage-manual').classList.add('active');
         $('btn-storage-auto').classList.remove('active');
         $('storage-manual-fields').classList.remove('hidden');
@@ -1340,7 +1413,11 @@ function bindEvents() {
   });
 
   $('btn-export-conf').addEventListener('click', async () => {
-    await window.wdmch.config.exportFile(state.config);
+    try {
+      await window.wdmch.config.exportFile(state.config);
+    } catch (err) {
+      alert(err.message);
+    }
   });
 
   // Step 4 & Danger modal
@@ -1361,6 +1438,13 @@ function bindEvents() {
   $('btn-danger-confirm').addEventListener('click', () => {
     $('modal-danger').classList.add('hidden');
     startExecution('flash');
+  });
+
+  $('btn-exec-cancel').addEventListener('click', async () => {
+    if (!state.running) return;
+    $('btn-exec-cancel').disabled = true;
+    $('btn-exec-cancel').textContent = t('step4.cancelingExec');
+    await window.wdmch.exec.cancel();
   });
 
   $('btn-copy-log').addEventListener('click', async () => {

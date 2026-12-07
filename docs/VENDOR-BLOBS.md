@@ -19,6 +19,7 @@ Boot your existing WD My Cloud Home into the USB rescue shell (nothing on your i
 ```sh
 backup-vendor-firmware.sh --out-dir /mnt/vendor-blobs
 ```
+*(When saving onto `/mnt/...` from the read-only USB rescue initrd, `backup-vendor-firmware.sh` automatically remounts `/mnt` read-write for the duration of the backup and restores read-only mode on exit.)*
 
 ### Option 2 — Extract From a Local Backup Archive You Already Own
 

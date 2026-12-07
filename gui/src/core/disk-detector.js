@@ -283,7 +283,10 @@ function parseLinuxProbeOutput(rawLsblkJson, mode = 'direct', rawFindmntJson = n
     const isRemovable = dev.rm === true || dev.rm === 1 || dev.rm === '1';
     const rota = dev.rota === true || dev.rota === 1 || dev.rota === '1' ? 1 : dev.rota === false || dev.rota === 0 || dev.rota === '0' ? 0 : null;
     const detectedMediaType = rota === 0 ? 'ssd' : rota === 1 ? 'hdd' : 'unknown';
-    const part1 = partitions[0] || null;
+    const part1 =
+      partitions.find((p) => /(?:[^0-9]|p)1$/.test(String(p.name || p.path || ''))) ||
+      partitions[0] ||
+      null;
     const part1Mps = part1
       ? (Array.isArray(part1.mountpoints) ? part1.mountpoints : part1.mountpoint ? [part1.mountpoint] : []).filter(Boolean)
       : [];
@@ -574,12 +577,19 @@ $vols = @(Get-Volume | Select-Object DriveLetter, FileSystem, DriveType, SizeRem
 }
 
 async function detectLinuxDisks(mode = 'direct') {
+  const colsModern = 'NAME,PATH,SIZE,TYPE,TRAN,RM,ROTA,MODEL,SERIAL,VENDOR,LOG-SEC,PHY-SEC,MOUNTPOINTS,FSTYPE,PTTYPE,HOTPLUG';
+  const colsLegacy = 'NAME,PATH,SIZE,TYPE,TRAN,RM,ROTA,MODEL,SERIAL,VENDOR,LOG-SEC,PHY-SEC,MOUNTPOINT,FSTYPE,PTTYPE,HOTPLUG';
+  const lsblkPromise = execFileAsync('lsblk', ['-J', '-b', '-o', colsModern], {
+    timeout: 10000,
+    maxBuffer: 4 * 1024 * 1024,
+  }).catch(() =>
+    execFileAsync('lsblk', ['-J', '-b', '-o', colsLegacy], {
+      timeout: 10000,
+      maxBuffer: 4 * 1024 * 1024,
+    })
+  );
   const [{ stdout: lsblkOut }, fmRes] = await Promise.all([
-    execFileAsync(
-      'lsblk',
-      ['-J', '-b', '-o', 'NAME,PATH,SIZE,TYPE,TRAN,RM,ROTA,MODEL,SERIAL,VENDOR,LOG-SEC,PHY-SEC,MOUNTPOINTS,FSTYPE,PTTYPE,HOTPLUG'],
-      { timeout: 10000, maxBuffer: 4 * 1024 * 1024 }
-    ),
+    lsblkPromise,
     execFileAsync('findmnt', ['-J', '-o', 'TARGET,SOURCE'], { timeout: 5000 }).catch(() => ({ stdout: null })),
   ]);
   return parseLinuxProbeOutput(lsblkOut, mode, fmRes.stdout);

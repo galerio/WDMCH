@@ -134,3 +134,66 @@ test('inspectKit rejects invalid rescue size', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('verifySha256SumsFile supports multi-asset filtering, fails closed when missing, and blocks traversal', async () => {
+  const crypto = require('node:crypto');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wdmch-sums-test-'));
+  try {
+    const zipData = Buffer.from('fake-kit-zip-content');
+    const zipHash = crypto.createHash('sha256').update(zipData).digest('hex');
+    fs.writeFileSync(path.join(tmp, 'wdmch-usb-kit-v1.zip'), zipData);
+    const sumsPath = path.join(tmp, 'SHA256SUMS');
+    fs.writeFileSync(
+      sumsPath,
+      [
+        `${zipHash}  wdmch-usb-kit-v1.zip`,
+        `${'a'.repeat(64)}  WDMCH-Installer-win-x64.exe`,
+        `${'b'.repeat(64)}  WDMCH-Installer-linux-x64.AppImage`,
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    // Filtered to only the downloaded zip: must succeed even though GUI installers are absent
+    await kitManager.verifySha256SumsFile(tmp, sumsPath, { onlyFiles: ['wdmch-usb-kit-v1.zip'] });
+
+    // Filtered to a file missing from SHA256SUMS: must fail closed
+    await assert.rejects(
+      () => kitManager.verifySha256SumsFile(tmp, sumsPath, { onlyFiles: ['not-listed.zip'] }),
+      /Missing required entry/
+    );
+
+    // Path traversal entry in SHA256SUMS: must reject
+    const evilSums = path.join(tmp, 'EVIL_SUMS');
+    fs.writeFileSync(evilSums, `${zipHash}  ../escape.txt\n`, 'utf8');
+    await assert.rejects(() => kitManager.verifySha256SumsFile(tmp, evilSums), /Path traversal/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('extractZipSafely extracts valid archives and rejects zip-slip entries', () => {
+  const AdmZip = require('adm-zip');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wdmch-zipslip-test-'));
+  try {
+    const goodZipPath = path.join(tmp, 'good.zip');
+    const goodZip = new AdmZip();
+    goodZip.addFile('hello.txt', Buffer.from('world'));
+    goodZip.writeZip(goodZipPath);
+    const outGood = path.join(tmp, 'out-good');
+    fs.mkdirSync(outGood);
+    kitManager.extractZipSafely(goodZipPath, outGood);
+    assert.equal(fs.readFileSync(path.join(outGood, 'hello.txt'), 'utf8'), 'world');
+
+    const badZipPath = path.join(tmp, 'bad.zip');
+    const badZip = new AdmZip();
+    badZip.addFile('safe.txt', Buffer.from('ok'));
+    badZip.getEntries()[0].entryName = '../evil.txt';
+    badZip.writeZip(badZipPath);
+    const outBad = path.join(tmp, 'out-bad');
+    fs.mkdirSync(outBad);
+    assert.throws(() => kitManager.extractZipSafely(badZipPath, outBad), /Zip-slip/);
+    assert.equal(fs.existsSync(path.join(tmp, 'evil.txt')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

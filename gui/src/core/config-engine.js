@@ -106,14 +106,14 @@ function getDefaultConfig() {
 }
 
 function isStrictUintString(val) {
-  return typeof val === 'string' ? /^\d+$/.test(val) : Number.isInteger(val) && val >= 0;
+  return typeof val === 'string' ? /^(0|[1-9]\d*)$/.test(val) : Number.isInteger(val) && val >= 0;
 }
 
 function toUint(val) {
   if (typeof val === 'number') {
     return Number.isInteger(val) && val >= 0 ? val : null;
   }
-  if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
+  if (typeof val === 'string' && /^(0|[1-9]\d*)$/.test(val.trim())) {
     const n = Number(val.trim());
     return Number.isSafeInteger(n) ? n : null;
   }
@@ -122,11 +122,13 @@ function toUint(val) {
 
 function stripQuotes(raw) {
   const trimmed = raw.replace(/^[ \t]+/, '');
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1);
+  if (trimmed.startsWith('"')) {
+    const m = trimmed.match(/^"([^"]*)"(?:[ \t]*(?:#.*)?)?$/);
+    if (m) return m[1];
   }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1);
+  if (trimmed.startsWith("'")) {
+    const m = trimmed.match(/^'([^']*)'(?:[ \t]*(?:#.*)?)?$/);
+    if (m) return m[1];
   }
   const hashIdx = trimmed.indexOf('#');
   const noComment = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
@@ -138,7 +140,7 @@ function parseConfigText(text) {
     throw new Error('Config input must be a string');
   }
   const cfg = getDefaultConfig();
-  const lines = text.split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
 
   for (let i = 0; i < lines.length; i += 1) {
     const lineNo = i + 1;
@@ -171,9 +173,9 @@ function parseConfigText(text) {
       key === 'ZRAM_SIZE_MB' ||
       key === 'HDD_SPINDOWN_MINUTES'
     ) {
-      cfg[key] = /^\d+$/.test(val) ? Number(val) : val;
+      cfg[key] = /^(0|[1-9]\d*)$/.test(val) ? Number(val) : val;
     } else if (key === 'DATA_SIZE_GB' || key === 'OVERPROVISION_PCT') {
-      cfg[key] = val === 'auto' ? 'auto' : /^\d+$/.test(val) ? Number(val) : val;
+      cfg[key] = val === 'auto' ? 'auto' : /^(0|[1-9]\d*)$/.test(val) ? Number(val) : val;
     } else {
       cfg[key] = val;
     }

@@ -6,8 +6,8 @@ DIST_DIR  ?= dist
 VENDOR_DIR ?= vendor-blobs
 CONFIG_FILE ?= config/wdmch-install.conf.example
 
-.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-phase1-fixes test-gui gui \
-        fetch fetch-kit clean-boot sataboot rescue rootfs-debian13 rootfs-alpine build-usb boot-update clean
+.PHONY: help lint test test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-phase1-fixes test-audit-regressions test-gui gui \
+        fetch fetch-kit clean-boot sataboot rescue rescue-tools rootfs-debian13 rootfs-alpine build-usb boot-update clean
 
 help:
 	@echo "WDMCH Linux 6.18 Multi-Distro Installer"
@@ -29,6 +29,7 @@ help:
 	@echo "  make rescue          Build USB rescue installer initrd (rescue.root.sata.cpio.gz_pad.img)"
 	@echo "  make rootfs-debian13 Build minimal Debian 13 (Trixie) ARM64 rootfs tarball"
 	@echo "  make rootfs-alpine   Build minimal Alpine 3.24 ARM64 rootfs tarball"
+	@echo "  make rescue-tools    Stage ARM64 sfdisk/lsblk/mkfs payload/rescue-tools.tar.xz"
 	@echo "  make build-usb       Assemble complete USB staging tree in $(DIST_DIR)/usb-tree/"
 	@echo "  make boot-update     Build compact OTA/USB boot-update tarball in $(DIST_DIR)/"
 	@echo "  make clean           Remove $(BUILD_DIR) and $(DIST_DIR)"
@@ -44,7 +45,7 @@ lint:
 		provisioning/alpine/*.sh \
 		tests/*.sh
 
-test: test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-phase1-fixes
+test: test-config test-layout test-safety test-direct test-clean-boot test-update test-usb-automount test-phase1-fixes test-audit-regressions
 	@echo "ALL TESTS PASSED."
 
 test-config:
@@ -70,6 +71,9 @@ test-usb-automount:
 
 test-phase1-fixes:
 	bash tests/test-phase1-fixes.sh
+
+test-audit-regressions:
+	bash tests/test-audit-regressions.sh
 
 test-gui:
 	cd gui && npm run lint && npm test
@@ -98,7 +102,10 @@ rootfs-debian13:
 rootfs-alpine:
 	bash builder/build-rootfs-alpine.sh "$(BUILD_DIR)"
 
-build-usb: fetch clean-boot sataboot rescue rootfs-debian13 rootfs-alpine
+rescue-tools: rootfs-alpine
+	bash builder/build-rescue-tools.sh "$(BUILD_DIR)"
+
+build-usb: fetch clean-boot sataboot rescue rootfs-debian13 rootfs-alpine rescue-tools
 	bash builder/assemble-usb-tree.sh "$(BUILD_DIR)" "$(DIST_DIR)" "$(VENDOR_DIR)"
 
 boot-update:

@@ -47,13 +47,22 @@ if [ "$FORCE" -ne 1 ] && [ -s "${DEST_DIR}/sata.uImage" ] && [ -s "${DEST_DIR}/S
     exit 0
 fi
 
-for cmd in curl unzip sha256sum python3; do
+for cmd in curl unzip python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         printf 'ERROR: Required tool "%s" not found to auto-download the WDMCH kit.\n' "$cmd" >&2
         printf '       Install it (e.g. sudo apt install curl unzip python3) or build locally with: make build-usb\n' >&2
         exit 1
     fi
 done
+
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA256_CHECK_CMD=(sha256sum -c)
+elif command -v shasum >/dev/null 2>&1; then
+    SHA256_CHECK_CMD=(shasum -a 256 -c)
+else
+    printf 'ERROR: Neither sha256sum nor shasum is available to verify SHA-256 checksums.\n' >&2
+    exit 1
+fi
 
 if [ -n "$KIT_TAG" ]; then
     API_URL="https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${KIT_TAG}"
@@ -116,9 +125,16 @@ printf '[fetch-kit] Downloading %s (release %s) ...\n' "$ZIP_NAME" "$REL_TAG"
 curl -fL --retry 3 --progress-bar -o "${TMP_DIR}/${ZIP_NAME}" "$ZIP_URL"
 
 if [ -n "$SUMS_URL" ]; then
-    printf '[fetch-kit] Verifying release SHA256SUMS ...\n'
+    printf '[fetch-kit] Verifying release SHA256SUMS for %s ...\n' "$ZIP_NAME"
     curl -fsSL --retry 3 -o "${TMP_DIR}/SHA256SUMS" "$SUMS_URL"
-    (cd "$TMP_DIR" && sha256sum -c SHA256SUMS)
+    # Release SHA256SUMS lists all published assets (boot-update, GUI installers, kit zip);
+    # verify strictly the downloaded archive line and fail closed if it is absent.
+    zip_sum_line="$(awk -v f="$ZIP_NAME" '$2 == f || $2 == "*" f { print; exit 0 }' "${TMP_DIR}/SHA256SUMS")"
+    if [ -z "$zip_sum_line" ]; then
+        printf 'ERROR: %s is missing from release SHA256SUMS (refusing unverified archive).\n' "$ZIP_NAME" >&2
+        exit 1
+    fi
+    (cd "$TMP_DIR" && printf '%s\n' "$zip_sum_line" | "${SHA256_CHECK_CMD[@]}" -)
 else
     printf '[fetch-kit] WARN: Release has no top-level SHA256SUMS; inner kit SHA256SUMS will still be verified.\n'
 fi
@@ -133,12 +149,12 @@ if [ ! -s "${STAGE_DIR}/sata.uImage" ] || [ ! -s "${STAGE_DIR}/rescue.root.sata.
     printf 'ERROR: Extracted archive is missing required WDMCH kit files.\n' >&2
     exit 1
 fi
-rsz="$(stat -c '%s' "${STAGE_DIR}/rescue.root.sata.cpio.gz_pad.img")"
+rsz="$(wc -c < "${STAGE_DIR}/rescue.root.sata.cpio.gz_pad.img" | tr -d '[:space:]')"
 if [ "$rsz" -ne 4194304 ]; then
-    printf 'ERROR: Extracted rescue.root.sata.cpio.gz_pad.img is %d bytes (expected exact 4194304).\n' "$rsz" >&2
+    printf 'ERROR: Extracted rescue.root.sata.cpio.gz_pad.img is %s bytes (expected exact 4194304).\n' "$rsz" >&2
     exit 1
 fi
-(cd "$STAGE_DIR" && sha256sum -c SHA256SUMS >/dev/null)
+(cd "$STAGE_DIR" && "${SHA256_CHECK_CMD[@]}" SHA256SUMS >/dev/null)
 
 mkdir -p "$(dirname "$DEST_DIR")"
 rm -rf "$DEST_DIR"

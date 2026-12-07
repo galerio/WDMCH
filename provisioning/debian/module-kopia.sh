@@ -3,11 +3,11 @@
 set -eu
 
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://kopia.io/signing-key | gpg --dearmor -o /etc/apt/keyrings/kopia-keyring.gpg
+curl -fsSL https://kopia.io/signing-key | gpg --batch --yes --dearmor -o /etc/apt/keyrings/kopia-keyring.gpg
 chmod a+r /etc/apt/keyrings/kopia-keyring.gpg
 
 cat > /etc/apt/sources.list.d/kopia.list <<'EOF'
-deb [signed-by=/etc/apt/keyrings/kopia-keyring.gpg] http://packages.kopia.io/apt/ stable main
+deb [signed-by=/etc/apt/keyrings/kopia-keyring.gpg] https://packages.kopia.io/apt/ stable main
 EOF
 
 apt-get update -y

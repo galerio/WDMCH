@@ -86,15 +86,16 @@ function Ensure-WdmchKit([string]$TargetTree, [string]$Tag, [string]$Repo, [swit
         if ($null -ne $sumsAsset) {
             $sumsPath = Join-Path $tmpDir "SHA256SUMS"
             Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath -UseBasicParsing
-            $sumMatch = (Get-Content $sumsPath | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+$([regex]::Escape($zipAsset.name))$" } | Select-Object -First 1)
-            if ($sumMatch -match '^([0-9a-fA-F]{64})\s+') {
-                $expectedZip = $Matches[1].ToLower()
-                $actualZip = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
-                if ($actualZip -ne $expectedZip) {
-                    throw "SHA-256 mismatch for $($zipAsset.name): expected $expectedZip, got $actualZip"
-                }
-                Write-Host "      Release archive SHA-256 verified OK."
+            $sumMatch = (Get-Content $sumsPath | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($zipAsset.name))$" } | Select-Object -First 1)
+            if ($null -eq $sumMatch -or -not ($sumMatch -match '^([0-9a-fA-F]{64})\s+')) {
+                throw "Release SHA256SUMS does not contain an entry for $($zipAsset.name) (refusing unverified archive)."
             }
+            $expectedZip = $Matches[1].ToLower()
+            $actualZip = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
+            if ($actualZip -ne $expectedZip) {
+                throw "SHA-256 mismatch for $($zipAsset.name): expected $expectedZip, got $actualZip"
+            }
+            Write-Host "      Release archive SHA-256 verified OK."
         }
 
         $stageDir = Join-Path $tmpDir "extracted"
@@ -212,6 +213,10 @@ if ($null -ne $part) {
 Ensure-WdmchKit -TargetTree $TreePath -Tag $KitTag -Repo $GitHubRepo -SkipFetch:$NoAutoFetch
 if (-not (Test-Path $TreePath)) {
     throw "TreePath not found: $TreePath"
+}
+
+if (Test-Path (Join-Path $DriveRoot "boot")) {
+    throw "Target $DriveRoot already contains a forbidden boot\ directory — remove it or pass -Format!"
 }
 
 Write-Host "[1/4] Copying USB installer tree to $DriveRoot ..."

@@ -111,7 +111,7 @@ do_add() {
         exit 0
     fi
 
-    if grep -qs "^${DEV_NODE} " /proc/mounts 2>/dev/null; then
+    if [ -r /proc/mounts ] && awk -v d="$DEV_NODE" '$1 == d { found = 1; exit 0 } END { exit(found ? 0 : 1) }' /proc/mounts 2>/dev/null; then
         exit 0
     fi
 
@@ -123,7 +123,7 @@ do_add() {
     [ -n "$mnt_name" ] || mnt_name="usb-${kname}"
 
     target_dir="${USB_MNT_BASE}/${mnt_name}"
-    if [ -e "$target_dir" ] && grep -qs " ${target_dir} " /proc/mounts 2>/dev/null; then
+    if [ -e "$target_dir" ] && grep -Fqs " ${target_dir} " /proc/mounts 2>/dev/null; then
         target_dir="${USB_MNT_BASE}/${mnt_name}-${kname}"
     fi
 
@@ -165,7 +165,7 @@ do_remove() {
         target_dir="$(awk -v d="/dev/${kname}" -v base="$USB_MNT_BASE" '$1 == d && index($2, base "/") == 1 { print $2; exit }' /proc/mounts || true)"
     fi
     if [ -n "$target_dir" ]; then
-        if grep -qs " ${target_dir} " /proc/mounts 2>/dev/null; then
+        if grep -Fqs " ${target_dir} " /proc/mounts 2>/dev/null; then
             umount "$target_dir" 2>/dev/null || umount -l "$target_dir" 2>/dev/null || true
         fi
         case "$target_dir" in
@@ -256,7 +256,8 @@ if [ "$1" = "--all" ]; then
         printf 'No USB drives currently mounted under %s.\n' "$USB_MNT_BASE"
         exit 0
     fi
-    for mp in $mps; do
+    printf '%s\n' "$mps" | while IFS= read -r mp; do
+        [ -n "$mp" ] || continue
         eject_one "$mp"
     done
     exit 0

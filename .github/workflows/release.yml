@@ -88,14 +88,16 @@ jobs:
           make sataboot
           make rescue
 
-      - name: Build minimal Debian 13 and Alpine 3.24 ARM64 rootfs tarballs
+      - name: Build minimal Debian 13 and Alpine 3.24 ARM64 rootfs tarballs + rescue tools
         run: |
           sudo bash builder/build-rootfs-debian13.sh build
           sudo bash builder/build-rootfs-alpine.sh build
+          bash builder/build-rescue-tools.sh build
 
       - name: Assemble open-source USB tree (strictly without vendor blobs)
         run: |
-          bash builder/assemble-usb-tree.sh build dist /nonexistent-vendor-dir
+          TAG="${GITHUB_REF_NAME:-dev}"
+          bash builder/assemble-usb-tree.sh --release-tag "${TAG}" build dist /nonexistent-vendor-dir
           ls -lh dist/usb-tree/ dist/usb-tree/payload/ dist/usb-tree/payload/rootfs/
 
       - name: Package release archive
@@ -210,7 +212,7 @@ jobs:
             - **Linux 6.18.59 LTS** (`sata.uImage`, `rescue.sata.dtb`, `modules.tar.xz`) from `symops/monarch-6.18`
             - **100% blob-free clean-room boot metadata** (`FW_TABLE` + `CONFIG` FAT32 + open-source GOLD rescue slots)
             - **`sataboot-rootfs.bin`** (mounts `LABEL=WDMCH_ROOT`, 25 s HDD spin-up window, automatic network rescue fallback)
-            - **`rescue.root.sata.cpio.gz_pad.img`** (4,194,304-byte USB rescue installer)
+            - **`rescue.root.sata.cpio.gz_pad.img`** (4,194,304-byte USB rescue installer) + on-demand `payload/rescue-tools.tar.xz` (`sfdisk`, `lsblk`, `mkfs.ext4`, `mkfs.btrfs`)
             - **Static ARM64 `verona-tool`** (`symops/verona-tool` `v1.0`, verified static ELF for Debian & Alpine `musl`)
             - **Minimal ARM64 rootfs tarballs**: **Debian 13 (Trixie)** & **Alpine Linux 3.24**
             - **Adaptive SSD/HDD provisioning scripts** (`lzo-rle` ZRAM with runtime fallback & built-in `zramswap` reset drop-in, native `systemd` / BusyBox OpenRC watchdog, two-pool `pstore`/`ramoops` crash log archiving, and modular first-boot setup)

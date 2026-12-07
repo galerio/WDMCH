@@ -175,11 +175,12 @@ After=systemd-modules-load.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w "\$g" ] && echo "${CPU_GOVERNOR}" > "\$g"; done'
+ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w "\$g" ] && echo "${CPU_GOVERNOR}" > "\$g" || true; done'
 
 [Install]
 WantedBy=multi-user.target
 EOF
+systemctl daemon-reload || true
 systemctl enable --now wdmch-cpufreq.service || true
 
 # 5. Weekly SSD TRIM timer (auto: enabled on SSD, skipped on mechanical HDD)
@@ -232,6 +233,7 @@ ExecStart=/usr/local/sbin/wdmch-hdd-spindown.sh
 [Install]
 WantedBy=multi-user.target
 EOF
+        systemctl daemon-reload || true
         systemctl enable --now wdmch-hdd-spindown.service || true
     else
         printf '[base-tuning] Ignoring HDD_SPINDOWN_MINUTES=%s on non-rotational SSD\n' \
@@ -266,5 +268,6 @@ ExecStart=/usr/local/sbin/wdmch-pstore-save.sh
 [Install]
 WantedBy=multi-user.target
 EOF
+    systemctl daemon-reload || true
     systemctl enable --now wdmch-pstore-save.service || true
 fi

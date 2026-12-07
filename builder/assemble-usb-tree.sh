@@ -12,12 +12,18 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 . "${SCRIPT_DIR}/lib-verona-check.sh"
 
 ALLOW_GLIBC_VERONA="${ALLOW_GLIBC_VERONA:-0}"
+RELEASE_TAG="${RELEASE_TAG:-}"
 POS_ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --allow-glibc-verona)
             ALLOW_GLIBC_VERONA=1
             shift
+            ;;
+        --release-tag)
+            RELEASE_TAG="${2:-}"
+            [ -n "$RELEASE_TAG" ] || { printf 'ERROR: --release-tag requires a value\n' >&2; exit 1; }
+            shift 2
             ;;
         --)
             shift
@@ -77,6 +83,11 @@ cp -a "${BUILD_DIR}/upstream/modules.tar.xz"     "${TREE}/payload/modules.tar.xz
 cp -a "${BUILD_DIR}/upstream/verona-tool"        "${TREE}/payload/verona-tool"
 cp -a "${REPO_ROOT}/installer/wdmch-update.sh"   "${TREE}/payload/wdmch-update"
 chmod 0755 "${TREE}/payload/verona-tool" "${TREE}/payload/wdmch-update"
+
+if [ -s "${BUILD_DIR}/rescue-tools.tar.xz" ]; then
+    cp -a "${BUILD_DIR}/rescue-tools.tar.xz" "${TREE}/payload/rescue-tools.tar.xz"
+    printf '[assemble] Included offline ARM64 rescue-tools.tar.xz (sfdisk/lsblk/mkfs.ext4/mkfs.btrfs).\n'
+fi
 
 for distro in debian13 alpine324; do
     if [ -f "${BUILD_DIR}/${distro}-arm64.tar.xz" ]; then
@@ -139,28 +150,45 @@ if [ "$rescue_size" -ne 4194304 ]; then
     exit 1
 fi
 
+# Write manifest.json BEFORE generating SHA256SUMS so manifest.json is covered too
+{
+    printf '{\n'
+    printf '  "project": "galerio/WDMCH",\n'
+    if [ -n "$RELEASE_TAG" ]; then
+        printf '  "release_tag": "%s",\n' "$RELEASE_TAG"
+    fi
+    printf '  "kernel_tag": "%s",\n' "$KERNEL_TAG"
+    printf '  "kernel_release": "%s",\n' "$KERNEL_RELEASE"
+    printf '  "kernel_commit": "%s",\n' "$KERNEL_COMMIT"
+    printf '  "verona_tag": "%s",\n' "$VERONA_TAG"
+    printf '  "verona_commit": "%s",\n' "$VERONA_COMMIT"
+    printf '  "verona_linking": "%s",\n' "$verona_linking"
+    printf '  "verona_static": %s,\n' "$verona_static_json"
+    printf '  "zram_algorithms": %s,\n' "$zram_algos_json"
+    printf '  "debian_suite": "%s",\n' "$DEBIAN_SUITE"
+    printf '  "alpine_release": "%s"\n' "$ALPINE_RELEASE"
+    printf '}\n'
+} > "${TREE}/manifest.json"
+
 (
     cd "$TREE"
-    sha256sum sata.uImage rescue.sata.dtb rescue.root.sata.cpio.gz_pad.img \
-              payload/sataboot-rootfs.bin payload/modules.tar.xz payload/verona-tool \
-              payload/wdmch-update \
-              payload/clean-boot/fwtable-clean.bin payload/clean-boot/config-part.img.xz > SHA256SUMS
+    sum_files=(
+        sata.uImage
+        rescue.sata.dtb
+        rescue.root.sata.cpio.gz_pad.img
+        payload/sataboot-rootfs.bin
+        payload/modules.tar.xz
+        payload/verona-tool
+        payload/wdmch-update
+        payload/clean-boot/fwtable-clean.bin
+        payload/clean-boot/config-part.img.xz
+        manifest.json
+    )
+    [ -s payload/rescue-tools.tar.xz ] && sum_files+=(payload/rescue-tools.tar.xz)
+    for distro in debian13 alpine324; do
+        [ -s "payload/rootfs/${distro}-arm64.tar.xz" ] && sum_files+=("payload/rootfs/${distro}-arm64.tar.xz")
+    done
+    sha256sum "${sum_files[@]}" > SHA256SUMS
 )
-
-cat > "${TREE}/manifest.json" <<EOF
-{
-  "project": "galerio/WDMCH",
-  "kernel_tag": "${KERNEL_TAG}",
-  "kernel_release": "${KERNEL_RELEASE}",
-  "kernel_commit": "${KERNEL_COMMIT}",
-  "verona_tag": "${VERONA_TAG}",
-  "verona_commit": "${VERONA_COMMIT}",
-  "verona_linking": "${verona_linking}",
-  "verona_static": ${verona_static_json},
-  "zram_algorithms": ${zram_algos_json},
-  "debian_suite": "${DEBIAN_SUITE}",
-  "alpine_release": "${ALPINE_RELEASE}"
-}
-EOF
 
 printf '[assemble] USB staging tree ready at %s\n' "$TREE"

@@ -18,7 +18,7 @@ SPI-NOR BootROM -> BL31 -> Vendor U-Boot (2015.07 / 4.2.2)
        ├─ /sata.uImage                     (Linux 6.18.59 LTS, patched raw ARM64 Image, gzip'd)
        ├─ /rescue.sata.dtb                 (RTD1295 Monarch Device Tree)
        └─ /rescue.root.sata.cpio.gz_pad.img (EXACTLY 4,194,304 bytes)
-            └─ Rescue shell + install-wdmch.sh (reads /mnt/wdmch-install.conf)
+            └─ Rescue shell + install-wdmch.sh (reads /mnt/wdmch-install.conf & extracts /mnt/payload/rescue-tools.tar.xz on demand)
 ```
 
 ### 2. Autonomous Internal SATA Boot (Daily Operation, NO USB Stick!)
@@ -30,11 +30,12 @@ SPI-NOR BootROM -> BL31 -> Vendor U-Boot
        ├─ ROOTFS_A / ROOTFS_B   (p3 / p4)  <- sataboot-rootfs.bin (clean initrd)
        └─ FDT_A    / FDT_B      (p5 / p6)  <- rescue.sata.dtb
             └─ sataboot-rootfs.bin /init:
-                 1. insmod phy-rtk-sata.ko, usb-storage.ko, uas.ko
+                 1. insmod phy-rtk-sata.ko (USB storage deferred to root OS to avoid /dev/sda vs /dev/sdb races)
                  2. Poll /sys/bus/scsi/devices/{1,2}:0:0:0 until SATA links (~1-2s on SSD, up to 25s for 3.5" HDD spin-up)
                  3. Resolve LABEL=WDMCH_ROOT (no degraded mdadm, immune to sda/sdb order)
-                 4. exec switch_root /newroot /sbin/init  (Debian systemd OR Alpine OpenRC)
-                 5. On any failure -> automatic Network Rescue Mode fallback (DHCP / 192.168.1.222)
+                 4. Enable rear USB 3.0 clock gate & 5 V VBUS GPIO right before switching root
+                 5. exec switch_root /newroot /sbin/init  (Debian systemd OR Alpine OpenRC)
+                 6. On any failure -> enable USB VBUS + automatic Network Rescue Mode fallback (DHCP / 192.168.1.222)
 ```
 
 ## Internal GPT Layout
@@ -55,7 +56,7 @@ Partitions `p1..p18` occupy **LBA 34 through 499,711** (exactly **244 MiB**, end
 
 ## PMIC Modules & Real Power-Off Note
 
-In `symops/monarch-6.18`, the four PMIC drivers (`pinctrl-single`, `i2c-rtk`, `g2227-mfd`, `g2227-regulator`) are intentionally compiled as **kernel modules** (building them in triggers an idle-loop layout regression on CPU0). Both our Debian (`systemd-modules-load`) and Alpine (`eudev` + `/etc/modules`) rootfs configurations load them automatically during boot so that:
+In `symops/monarch-6.18`, the four PMIC drivers (`pinctrl-single`, `i2c-rtk`, `g2227-i2c`, `g2227-regulator`) are intentionally compiled as **kernel modules** (building them in triggers an idle-loop layout regression on CPU0). Both our Debian (`systemd-modules-load`) and Alpine (`eudev` + `/etc/modules`) rootfs configurations load them automatically during boot so that:
 - `cpufreq-dt` activates all 5 WD voltage/frequency OPPs (`600–1400 MHz`), and
 - `poweroff` cuts all PMIC power rails cleanly (`0 W`).
 
@@ -66,5 +67,6 @@ In `symops/monarch-6.18`, the four PMIC drivers (`pinctrl-single`, `i2c-rtk`, `g
 ## Watchdog, ZRAM & `pstore` Crash Resilience
 
 - **Hardware watchdog (`ENABLE_WATCHDOG="yes"`)**: Debian 13 uses `systemd`'s native kernel watchdog integration (`/etc/systemd/system.conf.d/99-wdmch-watchdog.conf`, `RuntimeWatchdogSec=15s`, `RebootWatchdogSec=2min`) with zero extra daemon memory overhead; Alpine Linux configures BusyBox OpenRC `watchdog` (`/etc/conf.d/watchdog` with `WATCHDOG_OPTS="-T 15 -t 5"` and `WATCHDOG_DEV="/dev/watchdog"`).
-- **ZRAM swap (`ZRAM_ALGO="lzo-rle"`)**: defaults to `lzo-rle` (compiled in `symops/monarch-6.18 v6.18.59`), while `base-tuning.sh` probes `/sys/block/zram0/comp_algorithm` at first boot and automatically falls back to `lzo-rle` if `zstd`/`lz4` is requested on a kernel without those backends. On Debian 13, a `zramswap.service.d/10-wdmch-builtin-zram.conf` drop-in resets `/sys/block/zram0/reset` instead of calling `modprobe -r zram` (which fails on `CONFIG_ZRAM=y` built-in) and restarts `zramswap.service` immediately during first boot; on Alpine, `zram-init` sets `unload_on_stop=no`.
+- **ZRAM swap (`ZRAM_ALGO="lzo-rle"`)**: defaults to `lzo-rle` (compiled in `symops/monarch-6.18 v6.18.59`), while `base-tuning.sh` probes `/sys/block/zram0/comp_algorithm` at first boot and automatically falls back to `lzo-rle` if `zstd`/`lz4` is requested on a kernel without those backends. On Debian 13, a `zramswap.service.d/10-wdmch-builtin-zram.conf` drop-in resets `/sys/block/zram0/reset` instead of calling `modprobe -r zram` (which fails on `CONFIG_ZRAM=y` built-in) and restarts `zramswap.service` immediately during first boot; on Alpine, `zram-init` sets `load_on_start=no`, `unload_on_stop=no`, and `flag0=100` (priority above disk swap).
+- **Debian 13 DNS (`systemd-resolved` without port-53 stub)**: Debian 13 installs `systemd-resolved` with `DNSStubListener=no` and `/etc/resolv.conf -> /run/systemd/resolve/resolv.conf` so `systemd-networkd` propagates DHCP and static DNS reliably while keeping port `53` completely free for Pi-hole/AdGuard containers.
 - **`ramoops` / `pstore` crash archiving**: because `journald` stays volatile in RAM (`JOURNALD_VOLATILE="yes"`), `systemd-pstore.service` is masked on Debian and `wdmch-pstore-save.sh` checks `/sys/fs/pstore` at boot (writing nothing on cold boots when empty). Confirmed panics (`dmesg-ramoops-*`) are archived to `/var/log/wdmch-pstore/<timestamp>/` (retaining the latest 10), while warm-reboot or hardware-watchdog resets without `dmesg-ramoops-*` rotate into `/var/log/wdmch-pstore/last-console/` so routine reboots never evict older panic dumps.

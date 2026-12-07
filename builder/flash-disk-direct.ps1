@@ -99,15 +99,16 @@ function Ensure-WdmchKit([string]$TargetTree, [string]$Tag, [string]$Repo, [swit
         if ($null -ne $sumsAsset) {
             $sumsPath = Join-Path $tmpDir "SHA256SUMS"
             Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath -UseBasicParsing
-            $sumMatch = (Get-Content $sumsPath | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+$([regex]::Escape($zipAsset.name))$" } | Select-Object -First 1)
-            if ($sumMatch -match '^([0-9a-fA-F]{64})\s+') {
-                $expectedZip = $Matches[1].ToLower()
-                $actualZip = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
-                if ($actualZip -ne $expectedZip) {
-                    throw "SHA-256 mismatch for $($zipAsset.name): expected $expectedZip, got $actualZip"
-                }
-                Write-Host "      Release archive SHA-256 verified OK."
+            $sumMatch = (Get-Content $sumsPath | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($zipAsset.name))$" } | Select-Object -First 1)
+            if ($null -eq $sumMatch -or -not ($sumMatch -match '^([0-9a-fA-F]{64})\s+')) {
+                throw "Release SHA256SUMS does not contain an entry for $($zipAsset.name) (refusing unverified archive)."
             }
+            $expectedZip = $Matches[1].ToLower()
+            $actualZip = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
+            if ($actualZip -ne $expectedZip) {
+                throw "SHA-256 mismatch for $($zipAsset.name): expected $expectedZip, got $actualZip"
+            }
+            Write-Host "      Release archive SHA-256 verified OK."
         }
 
         $stageDir = Join-Path $tmpDir "extracted"
@@ -222,8 +223,9 @@ if (-not $DryRun -and -not $Yes) {
 $wslPrefix = @()
 if ($WslDistro -ne "") { $wslPrefix += @("-d", $WslDistro) }
 
-# Snapshot existing block devices inside WSL2 before attaching the disk
-$beforeDevs = (& wsl.exe @wslPrefix -- sh -c "lsblk -dn -o NAME") | Where-Object { $_ -ne "" }
+# Snapshot existing block devices inside WSL2 before attaching the disk.
+# Wrap in @(...) so a single-device result is ALWAYS an array (not a scalar String).
+$beforeDevs = @((& wsl.exe @wslPrefix -- sh -c "lsblk -dn -o NAME") | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
 
 Write-Host "[1/3] Attaching $physPath to WSL2 (bare mode)..."
 & wsl.exe --mount $physPath --bare
@@ -233,47 +235,54 @@ if ($LASTEXITCODE -ne 0) {
 
 try {
     Start-Sleep -Seconds 2
-    $afterDevs = (& wsl.exe @wslPrefix -- sh -c "lsblk -dn -o NAME") | Where-Object { $_ -ne "" }
-    $newDevs = $afterDevs | Where-Object { $beforeDevs -notcontains $_ }
+    $afterDevs = @((& wsl.exe @wslPrefix -- sh -c "lsblk -dn -o NAME") | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
+    $newDevs = @($afterDevs | Where-Object { $beforeDevs -notcontains $_ })
 
     if ($newDevs.Count -ne 1) {
         throw "Expected exactly 1 newly attached disk in WSL2, found: $($newDevs -join ', '). Aborting safely."
     }
-    $wslDev = "/dev/$($newDevs[0].Trim())"
+    $wslDev = "/dev/$($newDevs[0])"
     Write-Host "[2/3] Attached as $wslDev inside WSL2. Running flash-disk-direct.sh..."
 
     $repoWsl   = Convert-ToWslPath $RepoRootWin
     $configWsl = Convert-ToWslPath $ConfigWin
     $treeWsl   = Convert-ToWslPath $TreeWin
-    $blobsArg  = ""
+
+    # Pass arguments directly without shell string interpolation (safe for quotes/spaces in paths)
+    $wslExecArgs = @(
+        "sudo", "bash", "$repoWsl/builder/flash-disk-direct.sh",
+        "--device", $wslDev,
+        "--config", $configWsl,
+        "--tree", $treeWsl
+    )
+    if ($DiskType -ne "") {
+        $wslExecArgs += @("--disk-type", $DiskType)
+    } elseif ($mediaType -eq "SSD") {
+        $wslExecArgs += @("--disk-type-hint", "ssd")
+    } elseif ($mediaType -eq "HDD") {
+        $wslExecArgs += @("--disk-type-hint", "hdd")
+    }
     if ($BlobsWin -ne "") {
         $blobsWsl = Convert-ToWslPath $BlobsWin
-        $blobsArg = "--vendor-blobs '$blobsWsl'"
+        $wslExecArgs += @("--vendor-blobs", $blobsWsl)
     }
-    $keysArg   = ""
     if ($KeysWin -ne "") {
         $keysWsl = Convert-ToWslPath $KeysWin
-        $keysArg = "--ssh-keys '$keysWsl'"
+        $wslExecArgs += @("--ssh-keys", $keysWsl)
     }
-    $diskTypeArg = ""
-    if ($DiskType -ne "") {
-        $diskTypeArg = "--disk-type '$DiskType'"
-    } elseif ($mediaType -eq "SSD") {
-        $diskTypeArg = "--disk-type-hint ssd"
-    } elseif ($mediaType -eq "HDD") {
-        $diskTypeArg = "--disk-type-hint hdd"
-    }
-    $modeFlags = if ($DryRun) { "--dry-run" } else { "--yes" }
+    $wslExecArgs += $(if ($DryRun) { "--dry-run" } else { "--yes" })
 
-    $cmd = "sudo bash '$repoWsl/builder/flash-disk-direct.sh' --device '$wslDev' --config '$configWsl' --tree '$treeWsl' $diskTypeArg $blobsArg $keysArg $modeFlags"
-    & wsl.exe @wslPrefix -- bash -c $cmd
-    if ($LASTEXITCODE -ne 0) {
-        throw "flash-disk-direct.sh exited with status $LASTEXITCODE"
+    & wsl.exe @wslPrefix -- @wslExecArgs
+    $flashExit = $LASTEXITCODE
+    if ($flashExit -ne 0) {
+        throw "flash-disk-direct.sh exited with status $flashExit"
     }
 }
 finally {
     Write-Host "[3/3] Detaching $physPath from WSL2..."
+    $savedExit = $LASTEXITCODE
     & wsl.exe --unmount $physPath | Out-Null
+    $global:LASTEXITCODE = $savedExit
 }
 
 Write-Host ""

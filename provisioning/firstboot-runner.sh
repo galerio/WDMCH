@@ -64,9 +64,16 @@ case "$DISTRO" in
         esac
         case "$FILESHARING" in
             ksmbd) run_mod "${MOD_DIR}/module-ksmbd.sh" ;;
-            samba) apk add --no-cache samba && rc-update add samba default ;;
+            samba)
+                apk add --no-cache samba
+                rc-update add samba default || true
+                rc-service samba start || true
+                ;;
             none)  ;;
         esac
+        if [ "${INSTALL_KOPIA:-no}" = "yes" ]; then
+            printf '[firstboot] WARN: INSTALL_KOPIA=yes is only supported on debian13 (skipped on alpine324).\n'
+        fi
         [ "$ENABLE_FIREWALL" = "yes" ]      && run_mod "${MOD_DIR}/module-firewall.sh"
         [ "${ENABLE_USB_AUTOMOUNT:-no}" = "yes" ] && run_mod "${MOD_DIR}/module-usb-automount.sh"
         run_mod "${MOD_DIR}/module-extras.sh"

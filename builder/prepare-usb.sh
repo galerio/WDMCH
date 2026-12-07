@@ -107,19 +107,30 @@ if [ -n "$DEVICE" ]; then
         exit 1
     fi
     if command -v lsblk >/dev/null 2>&1 && command -v findmnt >/dev/null 2>&1; then
-        for mp in / /boot /boot/efi /home /var; do
-            src="$(findmnt -n -o SOURCE "$mp" 2>/dev/null || true)"
+        for mp in / /boot /boot/efi /home /var /usr; do
+            src="$(findmnt -n -o SOURCE "$mp" 2>/dev/null | sed 's/\[.*\]$//' || true)"
             [ -n "$src" ] || continue
-            pk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n 1 || true)"
-            if [ -n "$pk" ] && [ "/dev/${pk}" = "$real_dev" ]; then
-                printf 'SAFETY GUARD: Refusing to format %s — it hosts system mount %s\n' "$real_dev" "$mp" >&2
-                exit 1
+            # Walk full device stack (handles LVM, LUKS/dm-crypt, mdadm) back to physical disk(s)
+            ancestors="$(lsblk -s -no NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" { print $1 }' || true)"
+            if [ -z "$ancestors" ]; then
+                ancestors="$(lsblk -no PKNAME "$src" 2>/dev/null || true)"
             fi
+            for anc in $ancestors; do
+                if [ "/dev/${anc}" = "$real_dev" ]; then
+                    printf 'SAFETY GUARD: Refusing to format %s — it hosts system mount %s\n' "$real_dev" "$mp" >&2
+                    exit 1
+                fi
+            done
         done
     fi
     rem="$(cat "/sys/block/${base}/removable" 2>/dev/null || echo 0)"
-    if [ "$rem" != "1" ]; then
-        printf 'ERROR: Refusing to format non-removable device %s\n' "$DEVICE" >&2
+    tran=""
+    if command -v lsblk >/dev/null 2>&1; then
+        tran="$(lsblk -dn -o TRAN "$real_dev" 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    if [ "$rem" != "1" ] && [ "$tran" != "usb" ]; then
+        printf 'ERROR: Refusing to format non-removable, non-USB device %s (removable=%s, tran=%s)\n' \
+            "$DEVICE" "$rem" "${tran:-unknown}" >&2
         exit 1
     fi
     if [ "$ASSUME_YES" -ne 1 ]; then
@@ -145,6 +156,11 @@ if [ -n "$DEVICE" ]; then
 fi
 
 [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ] || { printf 'ERROR: Specify --mount or --device\n' >&2; exit 1; }
+
+if [ -d "${MOUNT_DIR}/boot" ]; then
+    printf 'ERROR: Target %s already contains a forbidden boot/ directory — remove it or format the stick first!\n' "$MOUNT_DIR" >&2
+    exit 1
+fi
 
 cp -r "${TREE}/." "${MOUNT_DIR}/"
 if [ -n "$CONFIG_PATH" ]; then

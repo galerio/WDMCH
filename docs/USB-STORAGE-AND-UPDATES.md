@@ -8,7 +8,7 @@ This guide explains how the WD My Cloud Home's rear **USB 3.0** port works under
 
 Verified in the `symops/monarch-6.18` kernel and Device Tree (`rescue.sata.dtb`):
 
-- **Controllers & PHYs**: Realtek RTD1295 `dwc3` / `xhci` host controllers (`dr_mode = "host"`), USB 2.0 + USB 3.0 PHYs, and G2227 / GPIO VBUS 5 V power switching (`wd,usb-vbus-gpios`) are active.
+- **Controllers & PHYs**: Realtek RTD1295 `dwc3` / `xhci` host controllers (`dr_mode = "host"`), USB 2.0 + USB 3.0 PHYs, and G2227 / GPIO VBUS 5 V power switching (`wd,usb-vbus-gpios`) are active. `sataboot-rootfs.bin` enables the USB clock gate and VBUS GPIO right before `switch_root` (once `WDMCH_ROOT` is already mounted) so the rear USB port powers up cleanly on every SATA boot without interfering with early disk enumeration.
 - **Storage drivers**: `usb-storage.ko` and **`uas.ko` (UASP)** are included and loaded automatically by `udev` once the root OS starts.
 - **Supported filesystems**:
   - `ext4` (built-in) and `btrfs` (`btrfs.ko`) — recommended for permanent NAS expansion or backups.

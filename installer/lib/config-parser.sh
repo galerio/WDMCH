@@ -49,9 +49,46 @@ wdmch_config_set_defaults() {
 
 _wdmch_is_uint() {
     case "$1" in
-        ""|*[!0-9]*) return 1 ;;
+        ""|*[!0-9]*|0[0-9]*) return 1 ;;
         *) return 0 ;;
     esac
+}
+
+_wdmch_is_ipv4() {
+    _ip="$1"
+    _old_ifs="$IFS"
+    IFS='.'
+    # shellcheck disable=SC2086
+    set -- $_ip
+    IFS="$_old_ifs"
+    [ $# -eq 4 ] || return 1
+    case "$_ip" in
+        .*|*.) return 1 ;;
+    esac
+    for _oct in "$1" "$2" "$3" "$4"; do
+        _wdmch_is_uint "$_oct" || return 1
+        [ "$_oct" -le 255 ] || return 1
+    done
+    return 0
+}
+
+_wdmch_is_ipv4_cidr() {
+    case "$1" in
+        */*/*) return 1 ;;
+        */*)
+            _cidr_ip="${1%%/*}"
+            _cidr_pfx="${1#*/}"
+            _wdmch_is_ipv4 "$_cidr_ip" || return 1
+            _wdmch_is_uint "$_cidr_pfx" || return 1
+            [ "$_cidr_pfx" -ge 1 ] && [ "$_cidr_pfx" -le 32 ] || return 1
+            return 0
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+_wdmch_sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
 _wdmch_is_yesno() {
@@ -73,19 +110,41 @@ _wdmch_strip_quotes() {
     # Trim leading spaces/tabs
     val="${val#"${val%%[! 	]*}"}"
     case "$val" in
-        \"*\")
-            val="${val#\"}"
-            val="${val%\"}"
+        \"*)
+            _sq_rest="${val#\"}"
+            case "$_sq_rest" in
+                *\"*)
+                    _sq_inner="${_sq_rest%%\"*}"
+                    _sq_after="${_sq_rest#*\"}"
+                    _sq_after="${_sq_after#"${_sq_after%%[! 	]*}"}"
+                    case "$_sq_after" in
+                        ""|\#*)
+                            printf '%s' "$_sq_inner"
+                            return 0
+                            ;;
+                    esac
+                    ;;
+            esac
             ;;
-        \'*\')
-            val="${val#\'}"
-            val="${val%\'}"
-            ;;
-        *)
-            val="${val%%#*}"
-            val="${val%"${val##*[! 	]}"}"
+        \'*)
+            _sq_rest="${val#\'}"
+            case "$_sq_rest" in
+                *\'*)
+                    _sq_inner="${_sq_rest%%\'*}"
+                    _sq_after="${_sq_rest#*\'}"
+                    _sq_after="${_sq_after#"${_sq_after%%[! 	]*}"}"
+                    case "$_sq_after" in
+                        ""|\#*)
+                            printf '%s' "$_sq_inner"
+                            return 0
+                            ;;
+                    esac
+                    ;;
+            esac
             ;;
     esac
+    val="${val%%#*}"
+    val="${val%"${val##*[! 	]}"}"
     printf '%s' "$val"
 }
 
@@ -99,11 +158,15 @@ wdmch_config_load() {
     fi
 
     cr="$(printf '\r')"
+    bom="$(printf '\357\273\277')"
     line_no=0
-    # Strip CR (\r) for Windows-edited files; process even without trailing newline
+    # Strip UTF-8 BOM (line 1) & CR (\r) for Windows-edited files; process even without trailing newline
     while IFS= read -r raw_line || [ -n "$raw_line" ]; do
         line_no=$((line_no + 1))
         line="${raw_line%"$cr"}"
+        if [ "$line_no" -eq 1 ]; then
+            line="${line#"$bom"}"
+        fi
         # Trim leading spaces/tabs without spawning subshells
         trimmed="${line#"${line%%[! 	]*}"}"
         case "$trimmed" in
@@ -220,6 +283,25 @@ wdmch_config_validate() {
             return 1
             ;;
     esac
+    case "$DATA_MOUNTPOINT" in
+        *[!\ /a-zA-Z0-9._-]*|*" "*|*".."*)
+            printf 'ERROR: DATA_MOUNTPOINT contains unsafe characters or ".." (got "%s")\n' "$DATA_MOUNTPOINT" >&2
+            return 1
+            ;;
+    esac
+    _norm_mp="$DATA_MOUNTPOINT"
+    while [ "$_norm_mp" != "/" ]; do
+        case "$_norm_mp" in
+            */) _norm_mp="${_norm_mp%/}" ;;
+            *)  break ;;
+        esac
+    done
+    case "$_norm_mp" in
+        /|/bin|/boot|/dev|/etc|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/sys|/tmp|/usr|/var)
+            printf 'ERROR: DATA_MOUNTPOINT="%s" is a forbidden system directory\n' "$DATA_MOUNTPOINT" >&2
+            return 1
+            ;;
+    esac
 
     if [ "$OVERPROVISION_PCT" != "auto" ]; then
         if ! _wdmch_is_uint "$OVERPROVISION_PCT" || [ "$OVERPROVISION_PCT" -gt 80 ]; then
@@ -269,18 +351,43 @@ wdmch_config_validate() {
             ;;
     esac
 
+    # Timezone validation (safe IANA characters only; blocks shell injection)
+    case "$TIMEZONE" in
+        ""|/*|*".."*|*[!A-Za-z0-9_/+.-]*)
+            printf 'ERROR: Invalid TIMEZONE="%s"\n' "$TIMEZONE" >&2
+            return 1
+            ;;
+    esac
+
+    # Relative SSH keys file path on USB stick
+    case "$SSH_KEYS_FILE" in
+        ""|/*|*".."*|*[!A-Za-z0-9._/-]*)
+            printf 'ERROR: Invalid SSH_KEYS_FILE="%s" (must be a safe relative path)\n' "$SSH_KEYS_FILE" >&2
+            return 1
+            ;;
+    esac
+
     case "$NET_MODE" in
         dhcp) ;;
         static)
-            case "$STATIC_IP" in
-                */*) ;;
-                *)
-                    printf 'ERROR: NET_MODE=static requires STATIC_IP in CIDR format (e.g. 192.168.1.210/24)\n' >&2
+            if ! _wdmch_is_ipv4_cidr "$STATIC_IP"; then
+                printf 'ERROR: NET_MODE=static requires valid IPv4 STATIC_IP in CIDR format (e.g. 192.168.1.210/24; got "%s")\n' "$STATIC_IP" >&2
+                return 1
+            fi
+            if ! _wdmch_is_ipv4 "$STATIC_GW"; then
+                printf 'ERROR: NET_MODE=static requires valid IPv4 STATIC_GW (got "%s")\n' "$STATIC_GW" >&2
+                return 1
+            fi
+            _dns_count=0
+            for _dns_entry in $STATIC_DNS; do
+                if ! _wdmch_is_ipv4 "$_dns_entry"; then
+                    printf 'ERROR: Invalid IPv4 server in STATIC_DNS="%s"\n' "$STATIC_DNS" >&2
                     return 1
-                    ;;
-            esac
-            if [ -z "$STATIC_GW" ]; then
-                printf 'ERROR: NET_MODE=static requires STATIC_GW\n' >&2
+                fi
+                _dns_count=$((_dns_count + 1))
+            done
+            if [ "$_dns_count" -eq 0 ]; then
+                printf 'ERROR: NET_MODE=static requires at least one IPv4 server in STATIC_DNS\n' >&2
                 return 1
             fi
             ;;
@@ -332,31 +439,31 @@ wdmch_config_validate() {
 
 wdmch_config_write_firstboot() {
     out_file="$1"
-    cat > "$out_file" <<EOF
-# Auto-generated by WDMCH installer — consumed once by wdmch-firstboot.
-DISTRO='${DISTRO}'
-DISK_TYPE='${DISK_TYPE}'
-RESOLVED_DISK_TYPE='${LAYOUT_DISK_TYPE:-ssd}'
-HOSTNAME='${HOSTNAME}'
-TIMEZONE='${TIMEZONE}'
-ENABLE_FIREWALL='${ENABLE_FIREWALL}'
-ENABLE_ZRAM='${ENABLE_ZRAM}'
-ZRAM_SIZE_MB='${ZRAM_SIZE_MB}'
-ZRAM_ALGO='${ZRAM_ALGO}'
-CPU_GOVERNOR='${CPU_GOVERNOR}'
-JOURNALD_VOLATILE='${JOURNALD_VOLATILE}'
-ENABLE_FSTRIM_TIMER='${ENABLE_FSTRIM_TIMER}'
-HDD_SPINDOWN_MINUTES='${HDD_SPINDOWN_MINUTES}'
-ENABLE_WATCHDOG='${ENABLE_WATCHDOG}'
-CONTAINER_RUNTIME='${CONTAINER_RUNTIME}'
-FILESHARING='${FILESHARING}'
-INSTALL_KOPIA='${INSTALL_KOPIA}'
-INSTALL_SMARTMONTOOLS='${INSTALL_SMARTMONTOOLS}'
-INSTALL_WIREGUARD='${INSTALL_WIREGUARD}'
-INSTALL_NUT_CLIENT='${INSTALL_NUT_CLIENT}'
-UNATTENDED_UPGRADES='${UNATTENDED_UPGRADES}'
-ENABLE_USB_AUTOMOUNT='${ENABLE_USB_AUTOMOUNT}'
-DATA_FS='${DATA_FS}'
-DATA_MOUNTPOINT='${DATA_MOUNTPOINT}'
-EOF
+    {
+        printf '# Auto-generated by WDMCH installer — consumed once by wdmch-firstboot.\n'
+        printf 'DISTRO=%s\n'                "$(_wdmch_sh_quote "$DISTRO")"
+        printf 'DISK_TYPE=%s\n'             "$(_wdmch_sh_quote "$DISK_TYPE")"
+        printf 'RESOLVED_DISK_TYPE=%s\n'    "$(_wdmch_sh_quote "${LAYOUT_DISK_TYPE:-ssd}")"
+        printf 'HOSTNAME=%s\n'              "$(_wdmch_sh_quote "$HOSTNAME")"
+        printf 'TIMEZONE=%s\n'              "$(_wdmch_sh_quote "$TIMEZONE")"
+        printf 'ENABLE_FIREWALL=%s\n'       "$(_wdmch_sh_quote "$ENABLE_FIREWALL")"
+        printf 'ENABLE_ZRAM=%s\n'           "$(_wdmch_sh_quote "$ENABLE_ZRAM")"
+        printf 'ZRAM_SIZE_MB=%s\n'          "$(_wdmch_sh_quote "$ZRAM_SIZE_MB")"
+        printf 'ZRAM_ALGO=%s\n'             "$(_wdmch_sh_quote "$ZRAM_ALGO")"
+        printf 'CPU_GOVERNOR=%s\n'          "$(_wdmch_sh_quote "$CPU_GOVERNOR")"
+        printf 'JOURNALD_VOLATILE=%s\n'     "$(_wdmch_sh_quote "$JOURNALD_VOLATILE")"
+        printf 'ENABLE_FSTRIM_TIMER=%s\n'   "$(_wdmch_sh_quote "$ENABLE_FSTRIM_TIMER")"
+        printf 'HDD_SPINDOWN_MINUTES=%s\n'  "$(_wdmch_sh_quote "$HDD_SPINDOWN_MINUTES")"
+        printf 'ENABLE_WATCHDOG=%s\n'       "$(_wdmch_sh_quote "$ENABLE_WATCHDOG")"
+        printf 'CONTAINER_RUNTIME=%s\n'     "$(_wdmch_sh_quote "$CONTAINER_RUNTIME")"
+        printf 'FILESHARING=%s\n'           "$(_wdmch_sh_quote "$FILESHARING")"
+        printf 'INSTALL_KOPIA=%s\n'         "$(_wdmch_sh_quote "$INSTALL_KOPIA")"
+        printf 'INSTALL_SMARTMONTOOLS=%s\n' "$(_wdmch_sh_quote "$INSTALL_SMARTMONTOOLS")"
+        printf 'INSTALL_WIREGUARD=%s\n'     "$(_wdmch_sh_quote "$INSTALL_WIREGUARD")"
+        printf 'INSTALL_NUT_CLIENT=%s\n'    "$(_wdmch_sh_quote "$INSTALL_NUT_CLIENT")"
+        printf 'UNATTENDED_UPGRADES=%s\n'   "$(_wdmch_sh_quote "$UNATTENDED_UPGRADES")"
+        printf 'ENABLE_USB_AUTOMOUNT=%s\n'  "$(_wdmch_sh_quote "$ENABLE_USB_AUTOMOUNT")"
+        printf 'DATA_FS=%s\n'               "$(_wdmch_sh_quote "$DATA_FS")"
+        printf 'DATA_MOUNTPOINT=%s\n'       "$(_wdmch_sh_quote "$DATA_MOUNTPOINT")"
+    } > "$out_file"
 }

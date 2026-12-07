@@ -36,6 +36,29 @@ if [ ! -b "$SOURCE_DEV" ]; then
     exit 1
 fi
 
+REMOUNTED_MNT_RO=0
+cleanup_backup() {
+    sync || true
+    if [ "$REMOUNTED_MNT_RO" -eq 1 ]; then
+        mount -o remount,ro /mnt 2>/dev/null || true
+    fi
+}
+trap cleanup_backup EXIT
+
+# Rescue auto-mounts /mnt read-only (-o ro); temporarily remount rw when backing up onto /mnt
+case "$OUT_DIR" in
+    /mnt|/mnt/*)
+        if [ -r /proc/mounts ] && awk '$2 == "/mnt" && ("," $4 ",") ~ /,ro,/ { found=1 } END { exit(found ? 0 : 1) }' /proc/mounts; then
+            if mount -o remount,rw /mnt 2>/dev/null; then
+                REMOUNTED_MNT_RO=1
+            else
+                printf 'ERROR: /mnt is mounted read-only and could not be remounted rw. Run "mount -o remount,rw /mnt" or pass --out-dir.\n' >&2
+                exit 1
+            fi
+        fi
+        ;;
+esac
+
 mkdir -p "$OUT_DIR"
 printf 'Backing up vendor firmware partitions from %s to %s (read-only)...\n' "$SOURCE_DEV" "$OUT_DIR"
 
