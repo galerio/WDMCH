@@ -22,7 +22,7 @@ fi
 rm -rf "$ROOTFS_DIR"
 mkdir -p "$ROOTFS_DIR"
 
-INCLUDE_PKGS="systemd,systemd-sysv,systemd-resolved,udev,kmod,openssh-server,ca-certificates,curl,gnupg,iproute2,iputils-ping,chrony,e2fsprogs,dosfstools,btrfs-progs,zram-tools,util-linux,locales,apt-transport-https,xz-utils"
+INCLUDE_PKGS="systemd,systemd-sysv,dbus,systemd-resolved,udev,kmod,openssh-server,ca-certificates,curl,gnupg,iproute2,iputils-ping,chrony,e2fsprogs,dosfstools,btrfs-progs,zram-tools,util-linux,locales,apt-transport-https,xz-utils"
 
 DEBOOTSTRAP_SCRIPT=""
 if [ ! -e "/usr/share/debootstrap/scripts/${DEBIAN_SUITE}" ] && [ -e "/usr/share/debootstrap/scripts/sid" ]; then
