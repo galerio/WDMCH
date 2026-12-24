@@ -30,6 +30,21 @@ run_mod() {
     fi
 }
 
+# The RTC cannot be trusted on a first boot: the clock may be months behind.
+# TLS then rejects every mirror ("certificate verify failed"), yet apt-get
+# update still exits 0 and the first package install aborts provisioning.
+# Best effort: an offline unit continues after about 60 s.
+wait_for_clock() {
+    command -v chronyc >/dev/null 2>&1 || return 0
+    printf '[firstboot] Waiting for NTP time sync ...\n'
+    if chronyc waitsync 60 1 0 1 >/dev/null 2>&1; then
+        printf '[firstboot] Clock synchronized: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    else
+        printf '[firstboot] WARN: clock not synchronized; HTTPS downloads may fail.\n'
+    fi
+}
+wait_for_clock
+
 case "$DISTRO" in
     debian13)
         MOD_DIR="${BASE_DIR}/debian"

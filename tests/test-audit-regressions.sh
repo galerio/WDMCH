@@ -273,4 +273,43 @@ grep -q 'payload/rootfs/debian13-arm64.tar.xz' "${ASM_DIST}/usb-tree/SHA256SUMS"
 (cd "${ASM_DIST}/usb-tree" && sha256sum -c SHA256SUMS >/dev/null)
 ok "assemble-usb-tree.sh records release_tag and covers manifest, rescue-tools & rootfs in SHA256SUMS"
 
+# ---------------------------------------------------------------------------
+# 10. debootstrap cannot resolve systemd-resolved's virtual D-Bus dependency
+# ---------------------------------------------------------------------------
+grep -Eq '^INCLUDE_PKGS="([^"]*,)?dbus(,|")' "$DEB_BUILDER" || fail "build-rootfs-debian13.sh must include dbus for systemd-resolved"
+ok "Debian 13 rootfs builder includes dbus explicitly"
+
+# ---------------------------------------------------------------------------
+# 11. First boot waits for NTP before any HTTPS package download, but never
+#     blocks provisioning when the unit is offline
+# ---------------------------------------------------------------------------
+FB_DIR="${TMP_DIR}/fb"
+mkdir -p "${FB_DIR}/bin" "${FB_DIR}/prov/debian"
+sed -e "s#^CONF=.*#CONF=\"${FB_DIR}/fb.conf\"#" \
+    -e "s#^MARKER=.*#MARKER=\"${FB_DIR}/done\"#" \
+    -e "s#^LOG=.*#LOG=\"${FB_DIR}/fb.log\"#" \
+    "${REPO_ROOT}/provisioning/firstboot-runner.sh" > "${FB_DIR}/prov/firstboot-runner.sh"
+cat > "${FB_DIR}/fb.conf" <<'EOC'
+DISTRO=debian13
+CONTAINER_RUNTIME=none
+FILESHARING=none
+INSTALL_KOPIA=no
+ENABLE_FIREWALL=no
+EOC
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "chronyc $*" >> "$FB_CALLS"\nexit "$FB_SYNC_RC"\n' > "${FB_DIR}/bin/chronyc"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "apt-get $*" >> "$FB_CALLS"\n' > "${FB_DIR}/bin/apt-get"
+chmod +x "${FB_DIR}/bin/chronyc" "${FB_DIR}/bin/apt-get"
+for sync_rc in 0 1; do
+    rm -f "${FB_DIR}/calls" "${FB_DIR}/done" "${FB_DIR}/fb.log"
+    FB_CALLS="${FB_DIR}/calls" FB_SYNC_RC="$sync_rc" PATH="${FB_DIR}/bin:${PATH}" sh "${FB_DIR}/prov/firstboot-runner.sh" ||
+        fail "firstboot-runner.sh failed with chronyc exit ${sync_rc}"
+    head -n 1 "${FB_DIR}/calls" | grep -q '^chronyc waitsync' || fail "firstboot-runner.sh must wait for the clock before apt-get"
+    grep -q '^apt-get update' "${FB_DIR}/calls" || fail "firstboot-runner.sh must continue after the clock wait"
+    [ -f "${FB_DIR}/done" ] || fail "firstboot-runner.sh did not complete with chronyc exit ${sync_rc}"
+done
+grep -q 'WARN: clock not synchronized' "${FB_DIR}/fb.log" || fail "firstboot-runner.sh must warn when the clock is not synchronized"
+ok "First boot waits for NTP before package downloads and continues when offline"
+
 printf '[test-audit-regressions] %d tests passed.\n' "$PASS"
